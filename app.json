@@ -1,0 +1,125 @@
+{
+  "expo": {
+    "name": "Here!",
+    "slug": "here-app",
+    "version": "1.2.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "hereapp",
+    "ios": {
+      "bundleIdentifier": "com.hereapp.notes",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Here! использует микрофон для записи голосовых заметок и мыслей.",
+        "NSPhotoLibraryUsageDescription": "Here! использует галерею для сохранения фото и видео в ваши карточки.",
+        "NSCameraUsageDescription": "Here! использует камеру для быстрой съёмки фото в заметки."
+      }
+    },
+    "android": {
+      "package": "com.hereapp.notes",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.POST_NOTIFICATIONS"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#000000"
+      }
+    },
+    "plugins": [
+      [
+        "expo-share-intent",
+        {
+          "iosActivationRules": {
+            "NSExtensionActivationSupportsWebURLWithMaxCount": 1,
+            "NSExtensionActivationSupportsWebPageWithMaxCount": 1,
+            "NSExtensionActivationSupportsText": true,
+            "NSExtensionActivationSupportsImageWithMaxCount": 5,
+            "NSExtensionActivationSupportsMovieWithMaxCount": 1,
+            "NSExtensionActivationSupportsFileWithMaxCount": 5
+          },
+          "androidIntentFilters": [
+            "text/*",
+            "image/*",
+            "video/*",
+            "application/*",
+            "*/*"
+          ],
+          "androidMainActivityAttributes": {
+            "android:launchMode": "singleTask"
+          }
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#2D5BFF"
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Here! использует микрофон для голосового ввода мыслей.",
+          "speechRecognitionPermission": "Here! использует распознавание речи для диктовки заметок.",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox"
+          ]
+        }
+      ],
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "HereWidget",
+              "label": "Here! — Быстрый захват",
+              "minWidth": "250dp",
+              "minHeight": "120dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "description": "Кнопка + и 3 последние сохранённые заметки",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "HereNotebookWidget",
+              "label": "Here! — Блокнот (мысли)",
+              "minWidth": "250dp",
+              "minHeight": "120dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "description": "Быстрая запись мыслей и 3 последние заметки из Блокнота",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "HerePinnedNoteWidget",
+              "label": "Here! — Блокнот (заметка)",
+              "minWidth": "250dp",
+              "minHeight": "140dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 3,
+              "description": "Показывает выбранный блокнот, текст и интерактивные чек-боксы",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "HereVoiceWidget",
+              "label": "Here! — Диктофон",
+              "minWidth": "180dp",
+              "minHeight": "70dp",
+              "targetCellWidth": 3,
+              "targetCellHeight": 1,
+              "description": "Быстрая голосовая запись мыслей в Блокнот",
+              "resizeMode": "horizontal",
+              "updatePeriodMillis": 0
+            }
+          ]
+        }
+      ],
+      "./plugins/withQuickSettingsTile.js"
+    ],
+    "icon": "./assets/icon.png"
+  }
+}

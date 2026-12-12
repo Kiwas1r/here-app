@@ -1,0 +1,27 @@
+# Зависимости
+node_modules/
+
+# Сгенерированный нативный проект (пересоздаётся: npx expo prebuild)
+android/
+ios/
+
+# Кеши Expo / Metro
+.expo/
+.expo-shared/
+web-build/
+
+# Сборки и логи
+*.apk
+*.aab
+*.log
+dist/
+build/
+
+# Копия проекта от автора (не дублируем в истории)
+here-app new/
+
+# ОС и редакторы
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
