@@ -2,13 +2,13 @@
   "expo": {
     "name": "Here!",
     "slug": "here-app",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "scheme": "hereapp",
     "ios": {
-      "bundleIdentifier": "com.hereapp.notes",
       "supportsTablet": true,
+      "bundleIdentifier": "com.hereapp.notes",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Here! использует микрофон для записи голосовых заметок и мыслей.",
         "NSPhotoLibraryUsageDescription": "Here! использует галерею для сохранения фото и видео в ваши карточки.",
@@ -42,7 +42,6 @@
             "text/*",
             "image/*",
             "video/*",
-            "application/*",
             "*/*"
           ],
           "androidMainActivityAttributes": {
@@ -118,7 +117,9 @@
           ]
         }
       ],
-      "./plugins/withQuickSettingsTile.js"
+      "./plugins/withQuickSettingsTile.js",
+      "./plugins/withSilentShareActivity.js",
+      "./plugins/withWidgetVoiceActivity.js"
     ],
     "icon": "./assets/icon.png"
   }

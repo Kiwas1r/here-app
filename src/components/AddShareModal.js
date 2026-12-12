@@ -101,16 +101,18 @@ export default function AddShareModal({
         ? 'photo'
         : foundUrl && /maps\.(google|apple)|2gis|yandex\.\w+\/maps/i.test(foundUrl)
         ? 'place'
-        : 'link';
+        : foundUrl || !leftoverText
+        ? 'link'
+        : 'note';
 
       setKind(inferredKind);
       setUrl(foundUrl);
       setTitle(
         initialMediaMeta?.fileName ||
-          (hasSharedQuote ? '' : leftoverText || (initialImageUri ? 'Скриншот' : ''))
+          (hasSharedQuote ? '' : leftoverText && !foundUrl ? leftoverText.split('\n')[0].slice(0, 54) : initialImageUri ? 'Скриншот' : '')
       );
-      setQuote(hasSharedQuote ? leftoverText : '');
-      setNote('');
+      setQuote('');
+      setNote(leftoverText || '');
       setTagsText('');
       setOgImage(initialImageUri || null);
       setMediaUri(initialMediaMeta?.mediaUri || initialImageUri || null);

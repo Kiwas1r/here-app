@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
+  Animated,
   Dimensions,
   KeyboardAvoidingView,
   Modal,
@@ -145,9 +147,9 @@ export default function NotebookView({
   const [batchTagModalOpen, setBatchTagModalOpen] = useState(false);
   const [batchTagInput, setBatchTagInput] = useState('');
   const [batchFolderModalOpen, setBatchFolderModalOpen] = useState(false);
-  const [nbVoiceOpen, setNbVoiceOpen] = useState(false);
-  const [nbVoiceText, setNbVoiceText] = useState('');
   const [nbVoiceListening, setNbVoiceListening] = useState(false);
+  const dictationRef = useRef({ baseText: '', targetBlockId: null, subs: [] });
+  const waveBars = useRef(Array.from({ length: 9 }, () => new Animated.Value(0.35))).current;
   const [batchFolderSearch, setBatchFolderSearch] = useState('');
 
   // Clean Light Obsidian Editor state (Inline text + checkbox blocks, no Markdown)
@@ -179,8 +181,99 @@ export default function NotebookView({
       setBatchFolderModalOpen(false);
       setBatchFolderSearch('');
       setDrawerFolderSearch('');
+      stopEditorDictation();
     }
   }, [visible]);
+
+  useEffect(() => {
+    if (!nbVoiceListening) {
+      waveBars.forEach((v) => v.setValue(0.3));
+      return;
+    }
+    const loops = waveBars.map((val, idx) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.delay(idx * 65),
+          Animated.timing(val, { toValue: 1, duration: 240, useNativeDriver: true }),
+          Animated.timing(val, { toValue: 0.25, duration: 260, useNativeDriver: true }),
+        ])
+      )
+    );
+    loops.forEach((l) => l.start());
+    return () => loops.forEach((l) => l.stop());
+  }, [nbVoiceListening, waveBars]);
+
+  const stopEditorDictation = () => {
+    try {
+      const { ExpoSpeechRecognitionModule } = require('expo-speech-recognition');
+      ExpoSpeechRecognitionModule?.stop?.();
+    } catch {}
+    (dictationRef.current.subs || []).forEach((s) => s?.remove?.());
+    dictationRef.current.subs = [];
+    setNbVoiceListening(false);
+  };
+
+  const handleToggleEditorDictation = async () => {
+    if (nbVoiceListening) {
+      stopEditorDictation();
+      return;
+    }
+    try {
+      const { ExpoSpeechRecognitionModule } = require('expo-speech-recognition');
+      const perm = await ExpoSpeechRecognitionModule?.requestPermissionsAsync?.();
+      if (!perm?.granted) {
+        Alert.alert('Нужен доступ к микрофону', 'Разрешите доступ к микрофону и распознаванию речи в настройках.');
+        return;
+      }
+
+      // Pick active text block or last text block (or append a new text block)
+      let targetId = activeSelection.blockId;
+      let baseText = '';
+      setBlocks((prev) => {
+        const currentTarget =
+          prev.find((b) => b.id === targetId && b.type === 'text') ||
+          [...prev].reverse().find((b) => b.type === 'text');
+        if (currentTarget) {
+          targetId = currentTarget.id;
+          baseText = currentTarget.text || '';
+          dictationRef.current.targetBlockId = targetId;
+          dictationRef.current.baseText = baseText;
+          return prev;
+        }
+        const newBlk = { id: `b-voice-${Date.now()}`, type: 'text', text: '', checked: false };
+        targetId = newBlk.id;
+        dictationRef.current.targetBlockId = targetId;
+        dictationRef.current.baseText = '';
+        return [...prev, newBlk];
+      });
+
+      (dictationRef.current.subs || []).forEach((s) => s?.remove?.());
+      const subResult = ExpoSpeechRecognitionModule.addListener?.('result', (ev) => {
+        const txt = (ev?.results?.[0]?.transcript || '').trim();
+        if (!txt) return;
+        const { targetBlockId, baseText: base } = dictationRef.current;
+        const separator = !base ? '' : /[\s\n]$/.test(base) ? '' : ' ';
+        const combined = `${base}${separator}${txt}`;
+        setBlocks((prev) =>
+          prev.map((b) => (b.id === targetBlockId ? { ...b, text: combined } : b))
+        );
+      });
+      const subEnd = ExpoSpeechRecognitionModule.addListener?.('end', () => {
+        stopEditorDictation();
+      });
+      const subErr = ExpoSpeechRecognitionModule.addListener?.('error', () => {
+        stopEditorDictation();
+      });
+      dictationRef.current.subs = [subResult, subEnd, subErr].filter(Boolean);
+
+      setNbVoiceListening(true);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      ExpoSpeechRecognitionModule.start({ lang: 'ru-RU', interimResults: true });
+    } catch {
+      stopEditorDictation();
+      Alert.alert('Голосовой ввод недоступен', 'Проверьте поддержку распознавания речи на устройстве.');
+    }
+  };
 
   useEffect(() => {
     if (visible && initialOpenNoteId) {
@@ -1275,147 +1368,41 @@ export default function NotebookView({
                 </View>
               ) : null}
 
+              {nbVoiceListening ? (
+                <View style={styles.inlineWaveWrap} pointerEvents="box-none">
+                  <TouchableOpacity
+                    activeOpacity={0.9}
+                    onPress={stopEditorDictation}
+                    style={styles.inlineWavePill}
+                  >
+                    <View style={styles.inlineWaveBars}>
+                      {waveBars.map((bar, idx) => (
+                        <Animated.View
+                          key={idx}
+                          style={[
+                            styles.inlineWaveBar,
+                            {
+                              transform: [{ scaleY: bar }],
+                              opacity: bar.interpolate({ inputRange: [0.25, 1], outputRange: [0.55, 1] }),
+                            },
+                          ]}
+                        />
+                      ))}
+                    </View>
+                    <Text style={styles.inlineWaveLabel}>Говорите… нажмите, чтобы остановить</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+
               <TouchableOpacity
                 activeOpacity={0.85}
-                onPress={async () => {
-                  setNbVoiceText('');
-                  setNbVoiceListening(true);
-                  setNbVoiceOpen(true);
-                  try {
-                    const { ExpoSpeechRecognitionModule } = require('expo-speech-recognition');
-                    const perm = await ExpoSpeechRecognitionModule?.requestPermissionsAsync();
-                    if (perm?.granted) {
-                      ExpoSpeechRecognitionModule.addListener?.('result', (ev) => {
-                        const txt = ev?.results?.[0]?.transcript || '';
-                        if (txt) setNbVoiceText(txt);
-                      });
-                      ExpoSpeechRecognitionModule.addListener?.('end', () => setNbVoiceListening(false));
-                      ExpoSpeechRecognitionModule.start({ lang: 'ru-RU', interimResults: true });
-                    } else {
-                      setNbVoiceListening(false);
-                    }
-                  } catch {
-                    setNbVoiceListening(false);
-                  }
-                }}
-                style={styles.micFabEditor}
+                onPress={handleToggleEditorDictation}
+                style={[styles.micFabEditor, nbVoiceListening && styles.micFabEditorActive]}
               >
-                <Ionicons name="mic" size={22} color="#FFFFFF" />
+                <Ionicons name={nbVoiceListening ? 'stop' : 'mic'} size={22} color="#FFFFFF" />
               </TouchableOpacity>
             </SafeAreaView>
           </KeyboardAvoidingView>
-        </Modal>
-
-        {/* Notebook Voice Dictation Modal */}
-        <Modal
-          visible={nbVoiceOpen}
-          transparent
-          animationType="fade"
-          onRequestClose={() => {
-            setNbVoiceListening(false);
-            setNbVoiceOpen(false);
-          }}
-        >
-          <View style={styles.voiceModalBackdrop}>
-            <View style={styles.voiceModalCard}>
-              <View style={styles.voiceModalHeader}>
-                <Text style={styles.voiceModalTitle}>
-                  {editorVisible ? 'Дополнить заметку голосом' : 'Надиктовать мысль'}
-                </Text>
-                <TouchableOpacity
-                  onPress={() => {
-                    setNbVoiceListening(false);
-                    setNbVoiceOpen(false);
-                  }}
-                >
-                  <Ionicons name="close" size={20} color={COLORS.inkMuted} />
-                </TouchableOpacity>
-              </View>
-
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={async () => {
-                  try {
-                    const { ExpoSpeechRecognitionModule } = require('expo-speech-recognition');
-                    if (nbVoiceListening) {
-                      ExpoSpeechRecognitionModule?.stop();
-                      setNbVoiceListening(false);
-                    } else {
-                      const perm = await ExpoSpeechRecognitionModule?.requestPermissionsAsync();
-                      if (perm?.granted) {
-                        setNbVoiceListening(true);
-                        ExpoSpeechRecognitionModule.start({ lang: 'ru-RU', interimResults: true });
-                      }
-                    }
-                  } catch {
-                    setNbVoiceListening((v) => !v);
-                  }
-                }}
-                style={[styles.voiceMicBtn, nbVoiceListening && styles.voiceMicBtnActive]}
-              >
-                <Ionicons name={nbVoiceListening ? 'mic' : 'mic-outline'} size={28} color="#FFFFFF" />
-              </TouchableOpacity>
-              <Text style={styles.voiceMicHint}>
-                {nbVoiceListening
-                  ? 'Говорите или используйте голосовой ввод клавиатуры…'
-                  : 'Нажмите на микрофон или введите текст'}
-              </Text>
-
-              <TextInput
-                value={nbVoiceText}
-                onChangeText={setNbVoiceText}
-                placeholder="Надиктованный текст..."
-                placeholderTextColor={COLORS.inkSoft}
-                multiline
-                autoFocus
-                textAlignVertical="top"
-                style={styles.voiceTextarea}
-              />
-
-              <TouchableOpacity
-                onPress={() => {
-                  const clean = nbVoiceText.trim();
-                  setNbVoiceListening(false);
-                  setNbVoiceOpen(false);
-                  if (!clean) return;
-                  if (editorVisible) {
-                    setBlocks((prev) => {
-                      const next = [...prev];
-                      const last = next[next.length - 1];
-                      if (last && last.type === 'text') {
-                        next[next.length - 1] = {
-                          ...last,
-                          text: last.text ? `${last.text}
-${clean}` : clean,
-                        };
-                      } else {
-                        next.push({ id: `blk-${Date.now()}`, type: 'text', text: clean });
-                      }
-                      return next;
-                    });
-                  } else {
-                    const newNote = {
-                      id: `nb-${Date.now()}`,
-                      title: clean.split('\n')[0].slice(0, 42) || 'Голосовая мысль',
-                      body: clean,
-                      todos: [],
-                      tags: activeTag ? [activeTag] : [],
-                      folderId: activeFolderId || 'inbox',
-                      pinned: false,
-                      pinnedOrder: 0,
-                      createdAt: Date.now(),
-                    };
-                    onUpdateNotes([newNote, ...notes]);
-                  }
-                }}
-                style={styles.voiceSaveBtn}
-              >
-                <Text style={styles.voiceSaveBtnText}>
-                  {editorVisible ? 'Добавить в заметку' : 'Сохранить в Блокнот'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
         </Modal>
       </SafeAreaView>
     </Modal>
@@ -1825,69 +1812,47 @@ const styles = StyleSheet.create({
     elevation: 6,
     zIndex: 25,
   },
-  voiceModalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(20, 20, 19, 0.45)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  voiceModalCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 24,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  voiceModalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  voiceModalTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: COLORS.ink,
-  },
-  voiceMicBtn: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-    marginBottom: 8,
-  },
-  voiceMicBtnActive: {
+  micFabEditorActive: {
     backgroundColor: COLORS.danger,
   },
-  voiceMicHint: {
-    fontSize: 12,
-    color: COLORS.inkMuted,
-    textAlign: 'center',
-    marginBottom: 12,
-  },
-  voiceTextarea: {
-    backgroundColor: COLORS.bg,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 12,
-    minHeight: 100,
-    fontSize: 14.5,
-    color: COLORS.ink,
-    marginBottom: 12,
-  },
-  voiceSaveBtn: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 16,
-    paddingVertical: 13,
+  inlineWaveWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: '44%',
     alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 30,
   },
-  voiceSaveBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14.5,
+  inlineWavePill: {
+    backgroundColor: 'rgba(20, 20, 19, 0.9)',
+    borderRadius: 24,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    alignItems: 'center',
+    gap: 10,
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
+  },
+  inlineWaveBars: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    height: 30,
+  },
+  inlineWaveBar: {
+    width: 4,
+    height: 26,
+    borderRadius: 3,
+    backgroundColor: '#FFFFFF',
+  },
+  inlineWaveLabel: {
+    fontSize: 12.5,
     fontWeight: '700',
+    color: 'rgba(255,255,255,0.88)',
   },
 });

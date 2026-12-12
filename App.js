@@ -44,6 +44,7 @@ import { DEFAULT_SETTINGS, loadAppData, loadPinnedWidgetNoteId, saveFolders, sav
 import SettingsModal from './src/components/SettingsModal';
 import { exportBackupJson, pickDownloadsBackupFolder, runWeeklyAutoBackup } from './src/utils/backup';
 import { fetchOgMetadata } from './src/utils/ogFetcher';
+import { buildItemsFromSharePayload, drainNativePendingShares, drainPendingWidgetNotes, shareItemOut } from './src/utils/shareHandler';
 import { isQuickNotificationEnabled, toggleQuickCaptureNotification } from './src/utils/quickNotification';
 import { getOneYearAgoItems, matchesSearch, parseSearchQuery } from './src/utils/searchParser';
 import NoteBlock from './src/components/NoteBlock';
@@ -87,6 +88,8 @@ function HereAppScreen() {
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [recentOnlyUntriaged, setRecentOnlyUntriaged] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [selectedFolderIds, setSelectedFolderIds] = useState([]);
+  const folderTapRef = useRef({ id: null, time: 0, timer: null });
 
   const [clipboardUrl, setClipboardUrl] = useState(null);
   const [quickNotifOn, setQuickNotifOn] = useState(false);
@@ -122,8 +125,15 @@ function HereAppScreen() {
   const undoTimerRef = useRef(null);
   const pagerRef = useRef(null);
   const lastShakeRef = useRef(0);
+  const [isDataLoaded, setIsDataLoaded] = useState(false);
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const foldersRef = useRef(folders);
+  foldersRef.current = folders;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const notebookRef = useRef(notebookNotes);
+  notebookRef.current = notebookNotes;
 
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
   const isSelectionMode = selectedIds.length > 0;
@@ -180,25 +190,72 @@ function HereAppScreen() {
     }
   }, []);
 
+  const enrichNewItemsWithOg = useCallback((newItems, currentSettings) => {
+    if (currentSettings?.autoFetchPreviews === false) return;
+    newItems.forEach((created) => {
+      if (!created.url) return;
+      fetchOgMetadata(created.url).then((meta) => {
+        if (!meta.title && !meta.description && !meta.image) return;
+        const updatedList = itemsRef.current.map((it) => {
+          if (it.id !== created.id) return it;
+          return {
+            ...it,
+            title: meta.title || it.title,
+            note: it.note || meta.description || '',
+            image: it.image || meta.image || null,
+          };
+        });
+        updateItems(updatedList);
+      });
+    });
+  }, [updateItems]);
+
+  const syncNativeShares = useCallback(async (baseItems, curFolders, curSettings) => {
+    const pending = await drainNativePendingShares({ folders: curFolders, settings: curSettings });
+    if (pending.length === 0) return baseItems;
+    const merged = [...pending, ...baseItems];
+    updateItems(merged);
+    enrichNewItemsWithOg(pending, curSettings);
+    return merged;
+  }, [updateItems, enrichNewItemsWithOg]);
+
+  const syncWidgetVoiceNotes = useCallback(async (baseNotes) => {
+    const pendingNotes = await drainPendingWidgetNotes();
+    if (pendingNotes.length === 0) return baseNotes;
+    const merged = [...pendingNotes, ...(baseNotes || [])];
+    updateNotebookNotes(merged);
+    return merged;
+  }, [updateNotebookNotes]);
+
   useEffect(() => {
-    loadAppData().then(({ folders: f, items: i, notebookNotes: nb, settings: st }) => {
+    loadAppData().then(async ({ folders: f, items: i, notebookNotes: nb, settings: st }) => {
+      const effectiveSettings = st || DEFAULT_SETTINGS;
       setFolders(f);
       setItems(i);
       setNotebookNotes(nb || []);
-      if (st) setSettings(st);
+      setSettings(effectiveSettings);
+      setIsDataLoaded(true);
       loadPinnedWidgetNoteId().then(setPinnedWidgetNoteId);
-      runWeeklyAutoBackup(f, i);
-      checkClipboardForUrl(i);
+      const latestItems = await syncNativeShares(i, f, effectiveSettings);
+      await syncWidgetVoiceNotes(nb || []);
+      runWeeklyAutoBackup(f, latestItems);
+      checkClipboardForUrl(latestItems);
     });
     isQuickNotificationEnabled().then(setQuickNotifOn);
-  }, [checkClipboardForUrl]);
+  }, [checkClipboardForUrl, syncNativeShares, syncWidgetVoiceNotes]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') checkClipboardForUrl(itemsRef.current);
+      if (state === 'active') {
+        if (isDataLoaded) {
+          syncNativeShares(itemsRef.current, foldersRef.current, settingsRef.current);
+          syncWidgetVoiceNotes(notebookRef.current);
+        }
+        checkClipboardForUrl(itemsRef.current);
+      }
     });
     return () => sub.remove();
-  }, [checkClipboardForUrl]);
+  }, [checkClipboardForUrl, isDataLoaded, syncNativeShares, syncWidgetVoiceNotes]);
 
   // Shake phone to toggle checklist notebook mode
   useEffect(() => {
@@ -256,119 +313,58 @@ function HereAppScreen() {
     }, 3500);
   };
 
-  // Silent Share Capture -> saves straight to "Недавние" with quote extraction + auto title/description
+  // Unified Share Capture (for iOS or direct ShareIntent fallback)
   useEffect(() => {
-    if (!hasShareIntent || !shareIntent) return;
+    if (!isDataLoaded || !hasShareIntent || !shareIntent) return;
 
     const processSilentShare = async () => {
-      const rawWebUrl = (shareIntent.webUrl || '').trim();
-      const rawText = (shareIntent.text || '').trim();
-      const foundUrl = rawWebUrl || extractFirstUrl(rawText);
-      const leftoverText = foundUrl
-        ? rawText
-            .replace(foundUrl, '')
-            .trim()
-            .replace(/^[«"'\s—-]+|[»"'\s—-]+$/g, '')
-        : rawText;
+      try {
+        const curSettings = settingsRef.current || DEFAULT_SETTINGS;
+        const curFolders = foldersRef.current || [];
+        const createdItems = await buildItemsFromSharePayload(
+          {
+            rawWebUrl: shareIntent.webUrl || '',
+            rawText: shareIntent.text || '',
+            files: shareIntent.files || [],
+          },
+          { folders: curFolders, settings: curSettings }
+        );
 
-      let savedImage = null;
-      let savedMediaMeta = null;
-      if (shareIntent.files && shareIntent.files.length > 0 && shareIntent.files[0].path) {
-        const f0 = shareIntent.files[0];
-        const mime = f0.mimeType || '';
-        const origName = f0.fileName || f0.path.split('/').pop() || 'file';
-        const ext = origName.includes('.') ? origName.split('.').pop() : mime.includes('video') ? 'mp4' : mime.includes('image') ? 'jpg' : 'bin';
-        let copiedUri = normalizeImageUri(f0.path);
-        try {
-          const dest = `${FileSystem.documentDirectory}here-share-${Date.now()}.${ext}`;
-          await FileSystem.copyAsync({ from: copiedUri, to: dest });
-          copiedUri = dest;
-        } catch {}
+        if (createdItems.length > 0) {
+          if (curSettings.askFolderOnShare) {
+            const first = createdItems[0];
+            setIncomingSharedText(shareIntent.text || shareIntent.webUrl || '');
+            setIncomingImageUri(first.image || null);
+            setIncomingMediaMeta(
+              first.mediaUri
+                ? {
+                    kind: first.kind,
+                    mediaUri: first.mediaUri,
+                    fileName: first.fileName,
+                    fileSize: first.fileSize,
+                    mimeType: first.mimeType,
+                  }
+                : null
+            );
+            setAddModalVisible(true);
+            return;
+          }
 
-        if (mime.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(origName)) {
-          savedMediaMeta = { kind: 'video', mediaUri: copiedUri, fileName: origName, mimeType: mime };
-        } else if (mime.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif|heic)$/i.test(origName)) {
-          savedImage = copiedUri;
-          savedMediaMeta = { kind: 'photo', mediaUri: copiedUri, fileName: origName, mimeType: mime };
-        } else {
-          savedMediaMeta = { kind: 'file', mediaUri: copiedUri, fileName: origName, fileSize: f0.size || 0, mimeType: mime };
+          const nextList = [...createdItems, ...itemsRef.current];
+          updateItems(nextList);
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          showSilentToast(createdItems[0]);
+          enrichNewItemsWithOg(createdItems, curSettings);
         }
+      } catch {
+        // Ignore malformed share payloads safely
+      } finally {
+        resetShareIntent();
       }
-
-      if (foundUrl || leftoverText || savedImage || savedMediaMeta) {
-        if (settings.askFolderOnShare) {
-          setIncomingSharedText(rawText || rawWebUrl);
-          setIncomingImageUri(savedImage);
-          setIncomingMediaMeta(savedMediaMeta);
-          setAddModalVisible(true);
-          resetShareIntent();
-          return;
-        }
-
-        const hasSharedQuote = Boolean(foundUrl && leftoverText);
-        const platform = detectPlatform(foundUrl);
-        const newId = `item-${Date.now()}`;
-        const smartFolder = suggestFolderForUrl(foundUrl, folders) || settings.defaultFolderId || 'inbox';
-        const inferredKind = savedMediaMeta?.kind
-          ? savedMediaMeta.kind
-          : foundUrl && /maps\.(google|apple)|2gis|yandex\.\w+\/maps/i.test(foundUrl)
-          ? 'place'
-          : foundUrl
-          ? 'link'
-          : 'note';
-
-        const newItem = {
-          id: newId,
-          kind: inferredKind,
-          title: hasSharedQuote
-            ? platform.name
-            : savedMediaMeta?.fileName || leftoverText || (foundUrl ? platform.name : savedImage ? 'Изображение' : 'Новая заметка'),
-          url: foundUrl,
-          quote: hasSharedQuote ? leftoverText : '',
-          note: '',
-          tags: [],
-          folderId: smartFolder,
-          image: savedImage,
-          mediaUri: savedMediaMeta?.mediaUri || null,
-          fileName: savedMediaMeta?.fileName || '',
-          fileSize: savedMediaMeta?.fileSize || 0,
-          mimeType: savedMediaMeta?.mimeType || '',
-          read: false,
-          archived: false,
-          pinned: false,
-          pinnedOrder: 0,
-          isRecent: true,
-          createdAt: Date.now(),
-        };
-
-        const nextList = [newItem, ...itemsRef.current];
-        updateItems(nextList);
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-        showSilentToast(newItem);
-
-        // Background metadata auto-fill (title, description, cover image)
-        if (foundUrl && settings.autoFetchPreviews !== false) {
-          fetchOgMetadata(foundUrl).then((meta) => {
-            if (!meta.title && !meta.description && !meta.image) return;
-            const updatedList = itemsRef.current.map((it) => {
-              if (it.id !== newId) return it;
-              return {
-                ...it,
-                title: meta.title || it.title,
-                note: it.note || meta.description || '',
-                image: it.image || meta.image || null,
-              };
-            });
-            updateItems(updatedList);
-          });
-        }
-      }
-
-      resetShareIntent();
     };
 
     processSilentShare();
-  }, [hasShareIntent, shareIntent, resetShareIntent, folders, updateItems]);
+  }, [isDataLoaded, hasShareIntent, shareIntent, resetShareIntent, updateItems, enrichNewItemsWithOg]);
 
   const availableTags = useMemo(() => {
     const set = new Set();
@@ -591,6 +587,52 @@ function HereAppScreen() {
         },
       ]
     );
+  };
+
+  const toggleFolderSelect = (fid) => {
+    const fObj = folders.find((f) => f.id === fid);
+    if (!fObj || fObj.isSystem) {
+      Alert.alert('Системная папка', 'Папку «Входящие» нельзя удалить.');
+      return;
+    }
+    setSelectedFolderIds((prev) =>
+      prev.includes(fid) ? prev.filter((x) => x !== fid) : [...prev, fid]
+    );
+  };
+
+  const handleFolderTilePress = (folder) => {
+    if (selectedFolderIds.length > 0) {
+      toggleFolderSelect(folder.id);
+      return;
+    }
+    const now = Date.now();
+    if (folderTapRef.current.id === folder.id && now - folderTapRef.current.time < 280) {
+      if (folderTapRef.current.timer) clearTimeout(folderTapRef.current.timer);
+      folderTapRef.current = { id: null, time: 0, timer: null };
+      setEditingFolder(folder);
+      setFolderModalVisible(true);
+      return;
+    }
+    if (folderTapRef.current.timer) clearTimeout(folderTapRef.current.timer);
+    const timer = setTimeout(() => {
+      setActiveFolderViewId(folder.id);
+      folderTapRef.current = { id: null, time: 0, timer: null };
+    }, 240);
+    folderTapRef.current = { id: folder.id, time: now, timer };
+  };
+
+  const handleFolderTileLongPress = (folder) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    toggleFolderSelect(folder.id);
+  };
+
+  const handleDeleteSelectedFolders = () => {
+    if (selectedFolderIds.length === 0) return;
+    const toRemove = new Set(selectedFolderIds);
+    updateItems(items.map((it) => (toRemove.has(it.folderId) ? { ...it, folderId: 'inbox' } : it)));
+    updateNotebookNotes(notebookNotes.map((n) => (toRemove.has(n.folderId) ? { ...n, folderId: 'inbox' } : n)));
+    updateFolders(folders.filter((f) => f.isSystem || !toRemove.has(f.id)));
+    setSelectedFolderIds([]);
   };
 
   const handleFolderMenu = (folder) => {
@@ -946,72 +988,84 @@ function HereAppScreen() {
           ) : (
             <View>
               <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>Папки</Text>
-                <View style={styles.folderHeaderActions}>
-                  <TouchableOpacity onPress={handleToolsMenu} style={styles.backupBtn}>
-                    <Ionicons name="download-outline" size={15} color={COLORS.inkMuted} />
-                    <Text style={styles.backupBtnText}>Бэкап</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => {
-                      setEditingFolder(null);
-                      setFolderModalVisible(true);
-                    }}
-                  >
-                    <Text style={styles.sectionAction}>+ Папка</Text>
-                  </TouchableOpacity>
-                </View>
+                {selectedFolderIds.length > 0 ? (
+                  <>
+                    <View style={styles.folderHeaderActions}>
+                      <TouchableOpacity onPress={() => setSelectedFolderIds([])} style={styles.backupBtn}>
+                        <Text style={styles.backupBtnText}>Отмена</Text>
+                      </TouchableOpacity>
+                      <Text style={styles.sectionTitle}>Выбрано: {selectedFolderIds.length}</Text>
+                    </View>
+                    <TouchableOpacity onPress={handleDeleteSelectedFolders} style={[styles.backupBtn, { backgroundColor: '#FFE4E6', borderColor: '#FECDD3' }]}>
+                      <Ionicons name="trash-outline" size={14} color={COLORS.danger} />
+                      <Text style={[styles.backupBtnText, { color: COLORS.danger }]}>Удалить ({selectedFolderIds.length})</Text>
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.sectionTitle}>Папки</Text>
+                    <View style={styles.folderHeaderActions}>
+                      <TouchableOpacity onPress={handleToolsMenu} style={styles.backupBtn}>
+                        <Ionicons name="download-outline" size={15} color={COLORS.inkMuted} />
+                        <Text style={styles.backupBtnText}>Бэкап</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setEditingFolder(null);
+                          setFolderModalVisible(true);
+                        }}
+                      >
+                        <Text style={styles.sectionAction}>+ Папка</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </>
+                )}
               </View>
 
               <View style={styles.gridWrap}>
                 {folders.map((folder) => {
                   const count = items.filter((i) => !i.archived && i.folderId === folder.id).length;
-                  const iconName =
-                    folder.icon === 'tray-full-outline' ? 'file-tray-outline' : folder.icon || 'folder-outline';
+                  const isSel = selectedFolderIds.includes(folder.id);
                   return (
                     <TouchableOpacity
                       key={folder.id}
                       activeOpacity={0.85}
-                      onPress={() => setActiveFolderViewId(folder.id)}
-                      onLongPress={() => handleFolderMenu(folder)}
-                      style={styles.folderTile}
+                      onPress={() => handleFolderTilePress(folder)}
+                      onLongPress={() => handleFolderTileLongPress(folder)}
+                      style={[styles.folderTile, isSel && styles.folderTileSelected]}
                     >
-                      <View style={styles.folderTileTop}>
-                        <View style={styles.folderIconWrap}>
-                          <Ionicons name={iconName} size={18} color={COLORS.ink} />
+                      {isSel ? (
+                        <View style={styles.folderSelBadge}>
+                          <Ionicons name="checkmark" size={12} color="#FFFFFF" />
                         </View>
-                        <View style={styles.folderRightTop}>
+                      ) : null}
+                      <View style={styles.folderNameRow}>
+                        <Text numberOfLines={1} style={styles.folderTileName}>
+                          {folder.name}
+                        </Text>
+                        <View style={styles.folderCountBadge}>
                           <Text style={styles.folderTileCount}>{count}</Text>
-                          <TouchableOpacity
-                            onPress={() => handleFolderMenu(folder)}
-                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                            style={styles.folderMoreBtn}
-                          >
-                            <Ionicons name="ellipsis-horizontal" size={15} color={COLORS.inkMuted} />
-                          </TouchableOpacity>
                         </View>
                       </View>
-                      <Text numberOfLines={1} style={styles.folderTileName}>
-                        {folder.name}
-                      </Text>
                     </TouchableOpacity>
                   );
                 })}
 
                 <TouchableOpacity
                   activeOpacity={0.85}
-                  onPress={() => setActiveFolderViewId('archive')}
+                  onPress={() => {
+                    if (selectedFolderIds.length === 0) setActiveFolderViewId('archive');
+                  }}
                   style={styles.folderTile}
                 >
-                  <View style={styles.folderTileTop}>
-                    <View style={styles.folderIconWrap}>
-                      <Ionicons name="archive-outline" size={18} color={COLORS.inkMuted} />
+                  <View style={styles.folderNameRow}>
+                    <Text numberOfLines={1} style={styles.folderTileName}>
+                      Архив
+                    </Text>
+                    <View style={styles.folderCountBadge}>
+                      <Text style={styles.folderTileCount}>{archivedItems.length}</Text>
                     </View>
-                    <Text style={styles.folderTileCount}>{archivedItems.length}</Text>
                   </View>
-                  <Text numberOfLines={1} style={styles.folderTileName}>
-                    Архив
-                  </Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -1081,7 +1135,7 @@ function HereAppScreen() {
         folders={folders}
         onClose={() => setQuickActionItem(null)}
         onCopyUrl={(it) => Clipboard.setStringAsync(it.url || '')}
-        onShareItem={(it) => Share.share({ message: [it.title, it.quote, it.url].filter(Boolean).join('\n') })}
+        onShareItem={(it) => shareItemOut(it)}
         onToggleRead={(it) =>
           updateItems(items.map((x) => (x.id === it.id ? { ...x, read: !x.read } : x)))
         }
@@ -1686,30 +1740,48 @@ const styles = StyleSheet.create({
   backText: { fontSize: 13, fontWeight: '700', color: COLORS.ink },
   folderTile: {
     width: '48.5%',
-    minHeight: 116,
+    minHeight: 124,
     borderRadius: 22,
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    paddingTop: 22,
     marginBottom: 12,
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
+    position: 'relative',
   },
-  folderTileTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  folderRightTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  folderMoreBtn: { padding: 2 },
-  folderIconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 12,
-    backgroundColor: COLORS.bg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+  folderTileSelected: {
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primarySoft,
+  },
+  folderSelBadge: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: COLORS.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  folderTileCount: { fontSize: 14, fontWeight: '700', color: COLORS.inkSoft },
-  folderTileName: { fontSize: 15, fontWeight: '800', color: COLORS.ink, marginTop: 10 },
+  folderNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  folderCountBadge: {
+    backgroundColor: COLORS.bg,
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  folderTileCount: { fontSize: 12, fontWeight: '700', color: COLORS.inkMuted },
+  folderTileName: { fontSize: 15, fontWeight: '800', color: COLORS.ink, flexShrink: 1 },
   undoToast: {
     position: 'absolute',
     bottom: 66,

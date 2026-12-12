@@ -17,7 +17,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import * as Sharing from 'expo-sharing';
+import { shareItemOut } from '../utils/shareHandler';
 import { Audio, ResizeMode, Video } from 'expo-av';
 import { COLORS, detectPlatform } from '../constants/theme';
 import { fetchReadableArticle } from '../utils/articleReader';
@@ -69,6 +69,7 @@ export default function BlockDetailModal({
   const [reminderAt, setReminderAt] = useState(null);
   const [reminderNotifId, setReminderNotifId] = useState(null);
 
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [photoFullscreen, setPhotoFullscreen] = useState(false);
   const [voicePlaying, setVoicePlaying] = useState(false);
   const soundRef = useRef(null);
@@ -85,8 +86,10 @@ export default function BlockDetailModal({
       setTitle(item.title || '');
       setEditingTitle(false);
       setUrl(item.url || '');
-      setQuote(item.quote || '');
-      setNote(item.note || '');
+      const mergedNote = [item.note, item.quote].filter(Boolean).join('\n\n');
+      setQuote('');
+      setNote(mergedNote);
+      setAdvancedOpen(false);
       setImage(item.image || null);
       setImgError(false);
       setFolderId(item.folderId || 'inbox');
@@ -159,20 +162,7 @@ export default function BlockDetailModal({
   };
 
   const handleShareOut = async () => {
-    try {
-      if (item.mediaUri && (await Sharing.isAvailableAsync())) {
-        await Sharing.shareAsync(item.mediaUri, {
-          dialogTitle: title || 'Поделиться из Here!',
-        });
-        return;
-      }
-      const parts = [title, quote ? `«${quote}»` : '', note, url].filter(Boolean);
-      await Share.share({
-        title: title || 'Here!',
-        message: parts.join('\n\n'),
-        url: url || undefined,
-      });
-    } catch {}
+    await shareItemOut({ ...item, title, note, url });
   };
 
   const handleToggleVoicePlay = async () => {
@@ -477,135 +467,106 @@ export default function BlockDetailModal({
               </TouchableOpacity>
             )}
 
-            {/* Reminders Section */}
-            <Text style={styles.label}>Напоминание</Text>
-            {reminderAt ? (
-              <View style={styles.activeReminderRow}>
-                <Ionicons name="alarm" size={16} color={COLORS.primary} />
-                <Text style={styles.activeReminderText}>{formatReminderLabel(reminderAt)}</Text>
-                <TouchableOpacity onPress={() => handleSetReminder('clear')}>
-                  <Ionicons name="close-circle" size={18} color={COLORS.inkSoft} />
-                </TouchableOpacity>
-              </View>
-            ) : null}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.folderScroll}>
-              {[
-                { id: '1h', label: 'Через 1 ч' },
-                { id: 'tonight', label: 'Сегодня 20:00' },
-                { id: 'tomorrow', label: 'Завтра 10:00' },
-              ].map((r) => (
-                <TouchableOpacity
-                  key={r.id}
-                  onPress={() => handleSetReminder(r.id)}
-                  style={styles.folderChip}
-                >
-                  <Text style={styles.folderChipText}>{r.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-
-            <Text style={styles.label}>Ссылка</Text>
-            <View style={styles.urlRow}>
-              <TextInput
-                value={url}
-                onChangeText={setUrl}
-                placeholder="https://..."
-                placeholderTextColor={COLORS.inkSoft}
-                autoCapitalize="none"
-                keyboardType="url"
-                style={styles.urlInput}
-              />
-              {url.trim() ? (
-                <TouchableOpacity onPress={handleOpenLink} style={styles.openUrlBtn}>
-                  <Ionicons name="open-outline" size={17} color={COLORS.primary} />
-                  <Text style={styles.openUrlText}>Открыть</Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-
-            <Text style={styles.label}>Папка</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.folderScroll}>
-              {folders.map((f) => {
-                const selected = f.id === folderId;
-                return (
-                  <TouchableOpacity
-                    key={f.id}
-                    onPress={() => setFolderId(f.id)}
-                    style={[styles.folderChip, selected && styles.folderChipActive]}
-                  >
-                    <Text style={[styles.folderChipText, selected && styles.folderChipTextActive]}>
-                      {f.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-
-            <Text style={styles.label}>Цитата / фрагмент</Text>
-            <TextInput
-              value={quote}
-              onChangeText={setQuote}
-              placeholder="Выделенный фрагмент со страницы..."
-              placeholderTextColor={COLORS.inkSoft}
-              multiline
-              textAlignVertical="top"
-              style={[styles.noteInput, { minHeight: 68, fontStyle: 'italic' }]}
-            />
-
-            <Text style={styles.label}>Моя заметка / описание</Text>
+            <Text style={styles.label}>Описание заметки</Text>
             <TextInput
               value={note}
               onChangeText={setNote}
-              placeholder="Лёгкая мысль или идея..."
+              placeholder="Текст заметки или мысли..."
               placeholderTextColor={COLORS.inkSoft}
               multiline
               textAlignVertical="top"
-              style={styles.noteInput}
+              style={[styles.noteInput, { minHeight: 130 }]}
             />
 
-            <Text style={styles.label}>Теги</Text>
-            <View style={styles.tagInputRow}>
-              <TextInput
-                value={tagInput}
-                onChangeText={setTagInput}
-                onSubmitEditing={() => handleAddTag()}
-                placeholder="Добавить тег..."
-                placeholderTextColor={COLORS.inkSoft}
-                autoCapitalize="none"
-                returnKeyType="done"
-                style={styles.tagField}
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setAdvancedOpen((v) => !v)}
+              style={styles.advancedToggleRow}
+            >
+              <View style={styles.advancedToggleLeft}>
+                <Ionicons name="link-outline" size={16} color={COLORS.inkMuted} />
+                <Text style={styles.advancedToggleText}>Ссылка и теги</Text>
+                {(url.trim() || tags.length > 0) ? (
+                  <View style={styles.advancedDot}>
+                    <Text style={styles.advancedDotText}>
+                      {[url.trim() ? 'ссылка' : null, tags.length > 0 ? `${tags.length}` : null].filter(Boolean).join(' · ')}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              <Ionicons
+                name={advancedOpen ? 'chevron-up' : 'chevron-down'}
+                size={18}
+                color={COLORS.inkMuted}
               />
-              <TouchableOpacity onPress={() => handleAddTag()} style={styles.addTagBtn}>
-                <Ionicons name="add" size={20} color={COLORS.primary} />
-              </TouchableOpacity>
-            </View>
+            </TouchableOpacity>
 
-            {tagSuggestions.length > 0 ? (
-              <View style={styles.suggestionsWrap}>
-                {tagSuggestions.map((t) => (
-                  <TouchableOpacity
-                    key={t}
-                    onPress={() => handleAddTag(t)}
-                    style={styles.suggestionChip}
-                  >
-                    <Text style={styles.suggestionText}>#{t}</Text>
+            {advancedOpen ? (
+              <View style={styles.advancedBody}>
+                <Text style={[styles.label, { marginTop: 4 }]}>Ссылка</Text>
+                <View style={styles.urlRow}>
+                  <TextInput
+                    value={url}
+                    onChangeText={setUrl}
+                    placeholder="https://..."
+                    placeholderTextColor={COLORS.inkSoft}
+                    autoCapitalize="none"
+                    keyboardType="url"
+                    style={styles.urlInput}
+                  />
+                  {url.trim() ? (
+                    <TouchableOpacity onPress={handleOpenLink} style={styles.openUrlBtn}>
+                      <Ionicons name="open-outline" size={17} color={COLORS.primary} />
+                      <Text style={styles.openUrlText}>Открыть</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+
+                <Text style={styles.label}>Теги</Text>
+                <View style={styles.tagInputRow}>
+                  <TextInput
+                    value={tagInput}
+                    onChangeText={setTagInput}
+                    onSubmitEditing={() => handleAddTag()}
+                    placeholder="Добавить тег..."
+                    placeholderTextColor={COLORS.inkSoft}
+                    autoCapitalize="none"
+                    returnKeyType="done"
+                    style={styles.tagField}
+                  />
+                  <TouchableOpacity onPress={() => handleAddTag()} style={styles.addTagBtn}>
+                    <Ionicons name="add" size={20} color={COLORS.primary} />
                   </TouchableOpacity>
-                ))}
+                </View>
+
+                {tagSuggestions.length > 0 ? (
+                  <View style={styles.suggestionsWrap}>
+                    {tagSuggestions.map((t) => (
+                      <TouchableOpacity
+                        key={t}
+                        onPress={() => handleAddTag(t)}
+                        style={styles.suggestionChip}
+                      >
+                        <Text style={styles.suggestionText}>#{t}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                ) : null}
+
+                <View style={styles.tagsWrap}>
+                  {tags.map((t) => (
+                    <TouchableOpacity
+                      key={t}
+                      onPress={() => handleRemoveTag(t)}
+                      style={styles.tagChip}
+                    >
+                      <Text style={styles.tagChipText}>#{t}</Text>
+                      <Ionicons name="close-circle" size={15} color={COLORS.inkSoft} />
+                    </TouchableOpacity>
+                  ))}
+                </View>
               </View>
             ) : null}
-
-            <View style={styles.tagsWrap}>
-              {tags.map((t) => (
-                <TouchableOpacity
-                  key={t}
-                  onPress={() => handleRemoveTag(t)}
-                  style={styles.tagChip}
-                >
-                  <Text style={styles.tagChipText}>#{t}</Text>
-                  <Ionicons name="close-circle" size={15} color={COLORS.inkSoft} />
-                </TouchableOpacity>
-              ))}
-            </View>
           </ScrollView>
         )}
 
@@ -922,6 +883,31 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   tagChipText: { fontSize: 13, fontWeight: '600', color: COLORS.ink },
+  advancedToggleRow: {
+    marginTop: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  advancedToggleLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  advancedToggleText: { fontSize: 13.5, fontWeight: '700', color: COLORS.inkMuted },
+  advancedDot: {
+    backgroundColor: COLORS.primarySoft,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  advancedDotText: { fontSize: 11, fontWeight: '700', color: COLORS.primary },
+  advancedBody: {
+    marginTop: 8,
+    paddingHorizontal: 2,
+  },
   bottomBar: { padding: 16, backgroundColor: COLORS.surface, borderTopWidth: 1, borderTopColor: COLORS.border },
   saveBtn: { backgroundColor: COLORS.primary, borderRadius: 18, paddingVertical: 15, alignItems: 'center' },
   saveBtnText: { color: '#FFFFFF', fontSize: 15.5, fontWeight: '700' },
