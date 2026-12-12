@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { ResizeMode, Video } from 'expo-av';
 import {
   COLORS,
   FOLDER_PALETTE,
@@ -203,6 +204,15 @@ export default function NoteBlock({
               style={styles.coverImage}
               resizeMode="cover"
               onError={() => setImgError(true)}
+            />
+          ) : item.mediaUri ? (
+            <Video
+              source={{ uri: item.mediaUri }}
+              style={styles.coverImage}
+              resizeMode={ResizeMode.COVER}
+              shouldPlay={false}
+              isMuted
+              useNativeControls={false}
             />
           ) : (
             <View style={styles.videoPlaceholder}>

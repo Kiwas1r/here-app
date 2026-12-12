@@ -213,16 +213,25 @@ function HereAppScreen() {
   const syncNativeShares = useCallback(async (baseItems, curFolders, curSettings) => {
     const pending = await drainNativePendingShares({ folders: curFolders, settings: curSettings });
     if (pending.length === 0) return baseItems;
-    const merged = [...pending, ...baseItems];
+    const existingIds = new Set((baseItems || []).map((x) => x.id));
+    const existingShareIds = new Set((baseItems || []).map((x) => x.shareEntryId).filter(Boolean));
+    const fresh = pending.filter(
+      (p) => !existingIds.has(p.id) && (!p.shareEntryId || !existingShareIds.has(p.shareEntryId))
+    );
+    if (fresh.length === 0) return baseItems;
+    const merged = [...fresh, ...baseItems];
     updateItems(merged);
-    enrichNewItemsWithOg(pending, curSettings);
+    enrichNewItemsWithOg(fresh, curSettings);
     return merged;
   }, [updateItems, enrichNewItemsWithOg]);
 
   const syncWidgetVoiceNotes = useCallback(async (baseNotes) => {
     const pendingNotes = await drainPendingWidgetNotes();
     if (pendingNotes.length === 0) return baseNotes;
-    const merged = [...pendingNotes, ...(baseNotes || [])];
+    const existingIds = new Set((baseNotes || []).map((n) => n.id));
+    const fresh = pendingNotes.filter((n) => !existingIds.has(n.id));
+    if (fresh.length === 0) return baseNotes;
+    const merged = [...fresh, ...(baseNotes || [])];
     updateNotebookNotes(merged);
     return merged;
   }, [updateNotebookNotes]);
@@ -276,8 +285,7 @@ function HereAppScreen() {
     const handleDeepLink = (url) => {
       if (!url) return;
       if (url.includes('hereapp://notebook/voice')) {
-        setVoiceText('');
-        setVoiceModalVisible(true);
+        setNotebookVisible(true);
       } else if (url.includes('hereapp://notebook/pick-widget')) {
         setWidgetPickerSearch('');
         setWidgetPickerVisible(true);

@@ -148,7 +148,7 @@ export default function NotebookView({
   const [batchTagInput, setBatchTagInput] = useState('');
   const [batchFolderModalOpen, setBatchFolderModalOpen] = useState(false);
   const [nbVoiceListening, setNbVoiceListening] = useState(false);
-  const dictationRef = useRef({ baseText: '', targetBlockId: null, subs: [] });
+  const dictationRef = useRef({ active: false, baseText: '', targetBlockId: null, subs: [] });
   const waveBars = useRef(Array.from({ length: 9 }, () => new Animated.Value(0.35))).current;
   const [batchFolderSearch, setBatchFolderSearch] = useState('');
 
@@ -204,6 +204,11 @@ export default function NotebookView({
   }, [nbVoiceListening, waveBars]);
 
   const stopEditorDictation = () => {
+    if (!dictationRef.current.active && (dictationRef.current.subs || []).length === 0) {
+      setNbVoiceListening(false);
+      return;
+    }
+    dictationRef.current.active = false;
     try {
       const { ExpoSpeechRecognitionModule } = require('expo-speech-recognition');
       ExpoSpeechRecognitionModule?.stop?.();
@@ -212,6 +217,14 @@ export default function NotebookView({
     dictationRef.current.subs = [];
     setNbVoiceListening(false);
   };
+
+  useEffect(() => {
+    return () => {
+      if (dictationRef.current.active) {
+        stopEditorDictation();
+      }
+    };
+  }, []);
 
   const handleToggleEditorDictation = async () => {
     if (nbVoiceListening) {
@@ -266,6 +279,7 @@ export default function NotebookView({
       });
       dictationRef.current.subs = [subResult, subEnd, subErr].filter(Boolean);
 
+      dictationRef.current.active = true;
       setNbVoiceListening(true);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       ExpoSpeechRecognitionModule.start({ lang: 'ru-RU', interimResults: true });

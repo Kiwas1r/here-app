@@ -6,6 +6,9 @@ import { detectPlatform, extractFirstUrl, suggestFolderForUrl } from '../constan
 const PENDING_SHARES_PATH = `${FileSystem.documentDirectory}here_pending_shares.json`;
 const PENDING_WIDGET_NOTES_PATH = `${FileSystem.documentDirectory}here_pending_notebook_notes.json`;
 
+let isDrainingShares = false;
+let isDrainingWidgetNotes = false;
+
 export function normalizeMediaUri(uri) {
   if (!uri) return null;
   if (/^(https?:|file:|content:|data:)/i.test(uri)) return uri;
@@ -32,7 +35,7 @@ function classifyFileMeta(f, copiedUri) {
  * Selected text or quote always goes straight into `note` (описание), never a separate `quote` field.
  */
 export async function buildItemsFromSharePayload(
-  { rawText = '', rawWebUrl = '', subject = '', files = [], createdAt },
+  { shareEntryId = '', rawText = '', rawWebUrl = '', subject = '', files = [], createdAt },
   { folders = [], settings = {} } = {}
 ) {
   const cleanWebUrl = (rawWebUrl || '').trim();
@@ -82,6 +85,7 @@ export async function buildItemsFromSharePayload(
   if (normalizedFiles.length > 0) {
     return normalizedFiles.map((meta, idx) => ({
       id: `item-${baseTs}-${idx}-${Math.floor(Math.random() * 1000)}`,
+      shareEntryId: shareEntryId ? `${shareEntryId}-${idx}` : '',
       kind: meta.kind,
       title: cleanSubject || meta.fileName || (meta.kind === 'photo' ? 'Изображение' : 'Файл'),
       url: foundUrl,
@@ -129,6 +133,7 @@ export async function buildItemsFromSharePayload(
   return [
     {
       id: `item-${baseTs}-${Math.floor(Math.random() * 1000)}`,
+      shareEntryId: shareEntryId || '',
       kind: inferredKind,
       title: computedTitle,
       url: foundUrl,
@@ -152,7 +157,8 @@ export async function buildItemsFromSharePayload(
 }
 
 export async function drainNativePendingShares({ folders = [], settings = {} } = {}) {
-  if (Platform.OS !== 'android') return [];
+  if (Platform.OS !== 'android' || isDrainingShares) return [];
+  isDrainingShares = true;
   try {
     const info = await FileSystem.getInfoAsync(PENDING_SHARES_PATH);
     if (!info.exists) return [];
@@ -162,10 +168,16 @@ export async function drainNativePendingShares({ folders = [], settings = {} } =
     const parsed = JSON.parse(raw || '[]');
     if (!Array.isArray(parsed) || parsed.length === 0) return [];
 
+    const seenEntryIds = new Set();
     const created = [];
     for (const entry of parsed) {
+      if (entry?.id) {
+        if (seenEntryIds.has(entry.id)) continue;
+        seenEntryIds.add(entry.id);
+      }
       const built = await buildItemsFromSharePayload(
         {
+          shareEntryId: entry.id || '',
           rawText: entry.text || '',
           subject: entry.subject || '',
           files: Array.isArray(entry.files) ? entry.files : [],
@@ -178,6 +190,8 @@ export async function drainNativePendingShares({ folders = [], settings = {} } =
     return created;
   } catch {
     return [];
+  } finally {
+    isDrainingShares = false;
   }
 }
 
@@ -200,7 +214,8 @@ export async function shareItemOut(item) {
 }
 
 export async function drainPendingWidgetNotes() {
-  if (Platform.OS !== 'android') return [];
+  if (Platform.OS !== 'android' || isDrainingWidgetNotes) return [];
+  isDrainingWidgetNotes = true;
   try {
     const info = await FileSystem.getInfoAsync(PENDING_WIDGET_NOTES_PATH);
     if (!info.exists) return [];
@@ -232,5 +247,7 @@ export async function drainPendingWidgetNotes() {
       });
   } catch {
     return [];
+  } finally {
+    isDrainingWidgetNotes = false;
   }
 }
