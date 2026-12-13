@@ -51,6 +51,7 @@ export default function BlockDetailModal({
   onClose,
   onSave,
   onDelete,
+  onRefreshPreview,
 }) {
   const [title, setTitle] = useState('');
   const [editingTitle, setEditingTitle] = useState(false);
@@ -59,6 +60,7 @@ export default function BlockDetailModal({
   const [note, setNote] = useState('');
   const [image, setImage] = useState(null);
   const [imgError, setImgError] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [folderId, setFolderId] = useState('inbox');
   const [tags, setTags] = useState([]);
   const [tagInput, setTagInput] = useState('');
@@ -92,6 +94,7 @@ export default function BlockDetailModal({
       setAdvancedOpen(false);
       setImage(item.image || null);
       setImgError(false);
+      setPreviewBusy(false);
       setFolderId(item.folderId || 'inbox');
       setTags(item.tags || []);
       setTagInput('');
@@ -241,6 +244,30 @@ export default function BlockDetailModal({
     }
   };
 
+  const handleRefreshPreview = async () => {
+    const target = url.trim();
+    if (!target || previewBusy || !onRefreshPreview) return;
+    setPreviewBusy(true);
+    Haptics.selectionAsync().catch(() => {});
+    try {
+      const result = await onRefreshPreview({ ...(item || {}), url: target });
+      const nextImage = result?.image || null;
+      if (nextImage) {
+        setImage(nextImage);
+        setImgError(false);
+      } else {
+        Alert.alert(
+          'Обложка не нашлась',
+          'Сайт не отдал картинку для этой ссылки. Попробуйте позже — иногда превью появляется со второй попытки.'
+        );
+      }
+    } catch {
+      Alert.alert('Не получилось', 'Не удалось обновить превью. Проверьте интернет и попробуйте ещё раз.');
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
   const handleSave = () => {
     const pendingTag = tagInput.trim().replace(/^#/, '').toLowerCase();
     const finalTags = pendingTag && !tags.includes(pendingTag) ? [...tags, pendingTag] : tags;
@@ -356,6 +383,22 @@ export default function BlockDetailModal({
                 <TouchableOpacity onPress={handleOpenReader} style={styles.readerChip}>
                   <Ionicons name="book-outline" size={15} color={COLORS.primary} />
                   <Text style={styles.readerChipText}>Читать</Text>
+                </TouchableOpacity>
+              ) : null}
+              {url.trim() ? (
+                <TouchableOpacity
+                  onPress={handleRefreshPreview}
+                  disabled={previewBusy}
+                  style={[styles.readerChip, previewBusy && styles.readerChipBusy]}
+                >
+                  <Ionicons
+                    name={previewBusy ? 'sync-outline' : 'image-outline'}
+                    size={15}
+                    color={COLORS.primary}
+                  />
+                  <Text style={styles.readerChipText}>
+                    {previewBusy ? 'Ищем…' : 'Обновить превью'}
+                  </Text>
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -674,6 +717,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   readerChipText: { fontSize: 12, fontWeight: '700', color: COLORS.primary },
+  readerChipBusy: { opacity: 0.6 },
   videoPlayerBox: {
     marginTop: 12,
     borderRadius: 18,

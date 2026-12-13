@@ -220,6 +220,8 @@ export default function NotebookView({
   const isSelectionMode = nbPage === 1 ? isFolderSelectionMode : isNoteSelectionMode;
   const [nbVoiceListening, setNbVoiceListening] = useState(false);
   const [quickVoicePreview, setQuickVoicePreview] = useState('');
+  const [voiceToast, setVoiceToast] = useState(null);
+  const voiceToastTimerRef = useRef(null);
   const dictationRef = useRef({
     active: false,
     starting: false,
@@ -227,10 +229,21 @@ export default function NotebookView({
     mode: 'editor',
     quickText: '',
     baseText: '',
+    lastRaw: '',
     targetBlockId: null,
     subs: [],
     saveTimer: null,
   });
+
+  const showVoiceToast = (message) => {
+    if (voiceToastTimerRef.current) clearTimeout(voiceToastTimerRef.current);
+    setVoiceToast(message);
+    voiceToastTimerRef.current = setTimeout(() => setVoiceToast(null), 3000);
+  };
+
+  useEffect(() => () => {
+    if (voiceToastTimerRef.current) clearTimeout(voiceToastTimerRef.current);
+  }, []);
 
   const finalizeQuickVoiceNote = () => {
     const clean = (dictationRef.current.quickText || '').trim();
@@ -254,6 +267,7 @@ export default function NotebookView({
     };
     onSaveNotes([newNote, ...notes]);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    showVoiceToast(`Текст сохранился: «${twoWords}»`);
   };
 
   const stopEditorDictation = (shouldSaveQuick = false) => {
@@ -276,6 +290,7 @@ export default function NotebookView({
       finalizeQuickVoiceNote();
     } else {
       dictationRef.current.quickText = '';
+      dictationRef.current.lastRaw = '';
       setQuickVoicePreview('');
     }
     if (!hadSession) return;
@@ -326,6 +341,7 @@ export default function NotebookView({
     dictationRef.current.starting = true;
     dictationRef.current.mode = mode;
     dictationRef.current.quickText = '';
+    dictationRef.current.lastRaw = '';
     setQuickVoicePreview('');
 
     try {
@@ -338,9 +354,12 @@ export default function NotebookView({
           Alert.alert('Нужен доступ к микрофону', 'Разрешите доступ к микрофону и распознаванию речи в настройках.');
           return;
         }
-        // Permission dialog stole focus/touch; let user hold again cleanly
-        stopEditorDictation(false);
-        return;
+        // Permission dialog stole focus/touch; tell the user plainly what to do next
+        if (!dictationRef.current.holding) {
+          stopEditorDictation(false);
+          showVoiceToast('Микрофон разрешён — удерживайте кнопку ещё раз');
+          return;
+        }
       }
 
       if (!dictationRef.current.holding) {
@@ -380,14 +399,23 @@ export default function NotebookView({
         if (!dictationRef.current.active && !dictationRef.current.starting) return;
         const txt = (ev?.results?.[0]?.transcript || '').trim();
         if (!txt) return;
+        // Android 13+ may emit several segments per continuous session; keep the whole dictation
+        // instead of letting the last segment overwrite the previous ones.
+        const prevRaw = dictationRef.current.lastRaw || '';
+        const nextRaw = !prevRaw
+          ? txt
+          : txt.toLowerCase().startsWith(prevRaw.toLowerCase())
+          ? txt
+          : `${prevRaw} ${txt}`.trim();
+        dictationRef.current.lastRaw = nextRaw;
         if (dictationRef.current.mode === 'quick') {
-          dictationRef.current.quickText = txt;
-          setQuickVoicePreview(txt);
+          dictationRef.current.quickText = nextRaw;
+          setQuickVoicePreview(nextRaw);
           return;
         }
         const { targetBlockId, baseText: base } = dictationRef.current;
         const separator = !base ? '' : /[\s\n]$/.test(base) ? '' : ' ';
-        const combined = `${base}${separator}${txt}`;
+        const combined = `${base}${separator}${nextRaw}`;
         setBlocks((prev) =>
           prev.map((b) => (b.id === targetBlockId ? { ...b, text: combined } : b))
         );
@@ -396,7 +424,12 @@ export default function NotebookView({
         stopEditorDictation(dictationRef.current.mode === 'quick');
       });
       const subErr = ExpoSpeechRecognitionModule.addListener?.('error', () => {
-        stopEditorDictation(dictationRef.current.mode === 'quick');
+        const wasQuick = dictationRef.current.mode === 'quick';
+        const hadText = Boolean((dictationRef.current.quickText || '').trim());
+        stopEditorDictation(wasQuick);
+        if (wasQuick && !hadText) {
+          showVoiceToast('Не удалось распознать речь — попробуйте ещё раз');
+        }
       });
       dictationRef.current.subs = [subStart, subResult, subEnd, subErr].filter(Boolean);
 
@@ -1151,6 +1184,12 @@ export default function NotebookView({
           </View>
         ) : null}
 
+        {voiceToast ? (
+          <View style={[styles.undoToast, styles.voiceToast]}>
+            <Text style={styles.undoText}>{voiceToast}</Text>
+          </View>
+        ) : null}
+
         {/* Top-Right Three-Lines Dropdown (Tags, Folders & Pin to Widget) */}
         <Modal visible={drawerOpen} transparent animationType="fade" onRequestClose={() => setDrawerOpen(false)}>
           <TouchableOpacity activeOpacity={1} onPress={() => setDrawerOpen(false)} style={styles.drawerBackdrop}>
@@ -1756,6 +1795,7 @@ const styles = StyleSheet.create({
   },
   undoText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
   undoBtnText: { color: '#93C5FD', fontSize: 13, fontWeight: '800' },
+  voiceToast: { bottom: 112, maxWidth: '92%' },
   drawerBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(20,20,19,0.28)',

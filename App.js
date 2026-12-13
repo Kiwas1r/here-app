@@ -43,7 +43,7 @@ import { COLORS, detectPlatform, extractFirstUrl, suggestFolderForUrl } from './
 import { DEFAULT_SETTINGS, loadAppData, loadPinnedWidgetNoteId, saveFolders, saveItems, saveNotebookNotes, savePinnedWidgetNoteId, saveSettings } from './src/storage/storage';
 import SettingsModal from './src/components/SettingsModal';
 import { exportBackupJson, pickDownloadsBackupFolder, runWeeklyAutoBackup } from './src/utils/backup';
-import { fetchOgMetadata } from './src/utils/ogFetcher';
+import { cacheCoverImage, fetchOgMetadata } from './src/utils/ogFetcher';
 import { buildItemsFromSharePayload, drainNativePendingShares, drainPendingWidgetNotes, shareItemOut } from './src/utils/shareHandler';
 import { isQuickNotificationEnabled, toggleQuickCaptureNotification } from './src/utils/quickNotification';
 import { getOneYearAgoItems, matchesSearch, parseSearchQuery } from './src/utils/searchParser';
@@ -198,7 +198,9 @@ function HereAppScreen() {
     if (currentSettings?.autoFetchPreviews === false) return;
     newItems.forEach((created) => {
       if (!created.url) return;
-      fetchOgMetadata(created.url).then((meta) => {
+      fetchOgMetadata(created.url).then(async (meta) => {
+        // Signed CDN links expire: keep the bytes locally so the cover survives.
+        const localCover = meta.image ? await cacheCoverImage(meta.image) : null;
         if (meta.title || meta.description || meta.image) {
           const updatedList = itemsRef.current.map((it) => {
             if (it.id !== created.id) return it;
@@ -206,7 +208,8 @@ function HereAppScreen() {
               ...it,
               title: meta.title || it.title,
               note: it.note || meta.description || '',
-              image: it.image || meta.image || null,
+              image: it.image || localCover || meta.image || null,
+              imageRemote: it.imageRemote || meta.image || null,
             };
           });
           updateItems(updatedList);
@@ -220,6 +223,34 @@ function HereAppScreen() {
         }
       });
     });
+  }, [updateItems]);
+
+  const refreshItemPreview = useCallback(async (item) => {
+    if (!item?.url) return null;
+    const meta = await fetchOgMetadata(item.url);
+    const localCover = meta.image ? await cacheCoverImage(meta.image) : null;
+    const nextImage = localCover || meta.image || null;
+    const updatedList = itemsRef.current.map((it) => {
+      if (it.id !== item.id) return it;
+      return {
+        ...it,
+        title:
+          meta.title && (!it.title || it.title === it.domain || it.title === 'Без названия')
+            ? meta.title
+            : it.title,
+        note: it.note || meta.description || '',
+        image: nextImage || it.image || null,
+        imageRemote: meta.image || it.imageRemote || null,
+      };
+    });
+    updateItems(updatedList);
+    if (!meta.image) {
+      setOgWebViewQueue((prev) => [
+        ...prev.filter((q) => q.itemId !== item.id),
+        { itemId: item.id, url: item.url, force: true },
+      ]);
+    }
+    return { image: nextImage, title: meta.title || null };
   }, [updateItems]);
 
   const syncNativeShares = useCallback(async (baseItems, curFolders, curSettings) => {
@@ -362,12 +393,11 @@ function HereAppScreen() {
     }, 3500);
   };
 
-  // Unified Share Capture (iOS only; Android uses SilentShareActivity exclusively)
+  // Unified Share Capture.
+  // Android primary path is SilentShareActivity (silent, no app launch). This effect still
+  // handles the intent if the system delivered it to MainActivity anyway (fallback), and it is
+  // the only path on iOS.
   useEffect(() => {
-    if (Platform.OS === 'android') {
-      if (hasShareIntent) resetShareIntent();
-      return;
-    }
     if (!isDataLoaded || !hasShareIntent || !shareIntent) return;
 
     const processSilentShare = async () => {
@@ -1208,6 +1238,7 @@ function HereAppScreen() {
         onClose={() => setActiveItem(null)}
         onSave={handleSaveItem}
         onDelete={handleDeleteItem}
+        onRefreshPreview={refreshItemPreview}
       />
 
       <AddShareModal
@@ -1606,14 +1637,16 @@ function HereAppScreen() {
       />
       <HiddenOgExtractor
         queue={ogWebViewQueue}
-        onExtracted={({ itemId, image, title, description }) => {
+        onExtracted={async ({ itemId, image, title, description }) => {
           setOgWebViewQueue((prev) => prev.filter((q) => q.itemId !== itemId));
           if (!image && !title && !description) return;
+          const localCover = image ? await cacheCoverImage(image) : null;
           const updated = itemsRef.current.map((it) => {
             if (it.id !== itemId) return it;
             return {
               ...it,
-              image: it.image || image || null,
+              image: it.image || localCover || image || null,
+              imageRemote: it.imageRemote || image || null,
               title: title && (!it.title || it.title === it.domain || it.title === 'Без названия') ? title : it.title,
               note: it.note || description || '',
             };

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Here!",
     "slug": "here-app",
-    "version": "1.7.0",
+    "version": "1.8.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "scheme": "hereapp",
@@ -38,6 +38,7 @@
             "NSExtensionActivationSupportsMovieWithMaxCount": 1,
             "NSExtensionActivationSupportsFileWithMaxCount": 5
           },
+          "disableAndroid": true,
           "androidIntentFilters": [
             "text/*",
             "image/*",
@@ -119,7 +120,8 @@
       ],
       "./plugins/withQuickSettingsTile.js",
       "./plugins/withSilentShareActivity.js",
-      "./plugins/withWidgetVoiceActivity.js"
+      "./plugins/withWidgetVoiceActivity.js",
+      "./plugins/withMainActivityDeepLinkHosts.js"
     ],
     "icon": "./assets/icon.png"
   }
