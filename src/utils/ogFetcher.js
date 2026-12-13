@@ -36,7 +36,44 @@ function isSocialPreviewUrl(url = '') {
 }
 
 function isAntibotTitle(t = '') {
-  return /^(antibot|access denied|just a moment|доступ ограничен|attention required|cloudflare)/i.test((t || '').trim());
+  return /^(antibot|access denied|just a moment|доступ ограничен|attention required|cloudflare|login)/i.test((t || '').trim());
+}
+
+function isBadPreviewImage(url = '') {
+  const u = (url || '').toLowerCase();
+  return !u || u.includes('rsrc.php') || u.includes('favicon') || u.endsWith('.svg') || u.includes('1x1');
+}
+
+async function fetchInstagramEmbedMetadata(targetUrl) {
+  const m = targetUrl.match(/instagram\.com\/(p|reel|tv)\/([A-Za-z0-9_-]+)/i);
+  if (!m) return null;
+  try {
+    const embedUrl = `https://www.instagram.com/${m[1]}/${m[2]}/embed/captioned/`;
+    const res = await fetchWithTimeout(
+      embedUrl,
+      {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml',
+        },
+      },
+      4500
+    );
+    const html = await res.text();
+    const imgMatch =
+      html.match(/class="EmbeddedMediaImage"[^>]+src="([^"]+)"/i) ||
+      html.match(/<img[^>]+src="(https:\/\/[^"]*cdninstagram[^"]+)"/i) ||
+      html.match(/"display_url"\s*:\s*"(https:[^"]+)"/i);
+    let image = imgMatch ? decodeHtmlEntities(imgMatch[1].replace(/\\u0026/g, '&').replace(/\\\//g, '/')) : null;
+    if (isBadPreviewImage(image)) image = null;
+    const capMatch = html.match(/class="Caption"[^>]*>([\s\S]*?)<\/div>/i);
+    const description = capMatch
+      ? decodeHtmlEntities(capMatch[1].replace(/<[^>]+>/g, ' ')).slice(0, 220)
+      : null;
+    return image ? { image, title: null, description } : null;
+  } catch {
+    return null;
+  }
 }
 
 function extractJsonLdImage(html = '') {
@@ -129,12 +166,24 @@ export async function fetchOgMetadata(rawUrl = '') {
     image = fallbackYtImage;
   }
 
+  if (isBadPreviewImage(image)) {
+    image = null;
+  }
+
+  if (!image && /instagram\.com/i.test(target)) {
+    const igMeta = await fetchInstagramEmbedMetadata(target);
+    if (igMeta) {
+      image = igMeta.image || image;
+      description = description || igMeta.description;
+    }
+  }
+
   // Fallback to Microlink when direct fetch missed the preview image (e.g., Instagram/TikTok/X login wall)
   if (!image) {
     const fallback = await fetchMicrolinkFallback(target);
-    if (fallback) {
+    if (fallback && !isBadPreviewImage(fallback.image)) {
       image = fallback.image || image;
-      title = title || fallback.title;
+      title = title || (isAntibotTitle(fallback.title) ? null : fallback.title);
       description = description || fallback.description;
     }
   }

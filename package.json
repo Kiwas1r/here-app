@@ -30,6 +30,7 @@
     "react-native-android-widget": "^0.15.1",
     "react-native-safe-area-context": "4.12.0",
     "expo-speech-recognition": "^2.0.1",
+    "react-native-webview": "13.12.5",
     "expo-asset": "~11.0.5",
     "expo-font": "~13.0.4",
     "expo-keep-awake": "~14.0.3"

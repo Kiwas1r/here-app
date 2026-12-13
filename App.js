@@ -53,6 +53,7 @@ import AddShareModal from './src/components/AddShareModal';
 import NewFolderModal from './src/components/NewFolderModal';
 import QuickActionSheet from './src/components/QuickActionSheet';
 import NotebookView from './src/components/NotebookView';
+import HiddenOgExtractor from './src/components/HiddenOgExtractor';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CLIPBOARD_COOLDOWN_KEY = '@here_clipboard_dismissed_at';
@@ -126,6 +127,7 @@ function HereAppScreen() {
   const pagerRef = useRef(null);
   const lastShakeRef = useRef(0);
   const [isDataLoaded, setIsDataLoaded] = useState(false);
+  const [ogWebViewQueue, setOgWebViewQueue] = useState([]);
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const foldersRef = useRef(folders);
@@ -197,17 +199,25 @@ function HereAppScreen() {
     newItems.forEach((created) => {
       if (!created.url) return;
       fetchOgMetadata(created.url).then((meta) => {
-        if (!meta.title && !meta.description && !meta.image) return;
-        const updatedList = itemsRef.current.map((it) => {
-          if (it.id !== created.id) return it;
-          return {
-            ...it,
-            title: meta.title || it.title,
-            note: it.note || meta.description || '',
-            image: it.image || meta.image || null,
-          };
-        });
-        updateItems(updatedList);
+        if (meta.title || meta.description || meta.image) {
+          const updatedList = itemsRef.current.map((it) => {
+            if (it.id !== created.id) return it;
+            return {
+              ...it,
+              title: meta.title || it.title,
+              note: it.note || meta.description || '',
+              image: it.image || meta.image || null,
+            };
+          });
+          updateItems(updatedList);
+        }
+        if (!meta.image) {
+          setOgWebViewQueue((prev) =>
+            prev.some((q) => q.itemId === created.id)
+              ? prev
+              : [...prev, { itemId: created.id, url: created.url }]
+          );
+        }
       });
     });
   }, [updateItems]);
@@ -218,13 +228,19 @@ function HereAppScreen() {
     const currentList = itemsRef.current && itemsRef.current.length >= (baseItems || []).length ? itemsRef.current : (baseItems || []);
     const existingIds = new Set(currentList.map((x) => x.id));
     const existingShareIds = new Set(currentList.map((x) => x.shareEntryId).filter(Boolean));
-    const isNearDuplicate = (a, b) =>
-      Math.abs((a.createdAt || 0) - (b.createdAt || 0)) < 10000 &&
-      (a.kind || '') === (b.kind || '') &&
-      (a.fileName || '') === (b.fileName || '') &&
-      (a.fileSize || 0) === (b.fileSize || 0) &&
-      (a.url || '') === (b.url || '') &&
-      (a.note || '') === (b.note || '');
+    const isNearDuplicate = (a, b) => {
+      if (Math.abs((a.createdAt || 0) - (b.createdAt || 0)) >= 15000) return false;
+      const ua = (a.url || '').trim().toLowerCase();
+      const ub = (b.url || '').trim().toLowerCase();
+      if (ua && ub && ua === ub) return true;
+      return (
+        (a.kind || '') === (b.kind || '') &&
+        (a.fileName || '') === (b.fileName || '') &&
+        (a.fileSize || 0) === (b.fileSize || 0) &&
+        ua === ub &&
+        (a.note || '') === (b.note || '')
+      );
+    };
 
     const fresh = [];
     for (const p of pending) {
@@ -259,10 +275,19 @@ function HereAppScreen() {
       setItems(i);
       setNotebookNotes(nb || []);
       setSettings(effectiveSettings);
-      setIsDataLoaded(true);
       loadPinnedWidgetNoteId().then(setPinnedWidgetNoteId);
       const latestItems = await syncNativeShares(i, f, effectiveSettings);
       await syncWidgetVoiceNotes(nb || []);
+      setIsDataLoaded(true);
+      if (effectiveSettings.autoFetchPreviews !== false) {
+        const missingPreviews = (latestItems || [])
+          .filter((it) => it.url && !it.image && !it.archived)
+          .slice(0, 5)
+          .map((it) => ({ itemId: it.id, url: it.url }));
+        if (missingPreviews.length > 0) {
+          setOgWebViewQueue((prev) => [...prev, ...missingPreviews]);
+        }
+      }
       runWeeklyAutoBackup(f, latestItems);
       checkClipboardForUrl(latestItems);
     });
@@ -337,8 +362,12 @@ function HereAppScreen() {
     }, 3500);
   };
 
-  // Unified Share Capture (for iOS or direct ShareIntent fallback)
+  // Unified Share Capture (iOS only; Android uses SilentShareActivity exclusively)
   useEffect(() => {
+    if (Platform.OS === 'android') {
+      if (hasShareIntent) resetShareIntent();
+      return;
+    }
     if (!isDataLoaded || !hasShareIntent || !shareIntent) return;
 
     const processSilentShare = async () => {
@@ -1574,6 +1603,23 @@ function HereAppScreen() {
           );
         }}
         onFolderMenu={handleFolderMenu}
+      />
+      <HiddenOgExtractor
+        queue={ogWebViewQueue}
+        onExtracted={({ itemId, image, title, description }) => {
+          setOgWebViewQueue((prev) => prev.filter((q) => q.itemId !== itemId));
+          if (!image && !title && !description) return;
+          const updated = itemsRef.current.map((it) => {
+            if (it.id !== itemId) return it;
+            return {
+              ...it,
+              image: it.image || image || null,
+              title: title && (!it.title || it.title === it.domain || it.title === 'Без названия') ? title : it.title,
+              note: it.note || description || '',
+            };
+          });
+          updateItems(updated);
+        }}
       />
     </SafeAreaView>
   );

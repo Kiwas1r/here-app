@@ -18,6 +18,13 @@ import java.io.File
 import java.io.FileOutputStream
 
 class SilentShareActivity : Activity() {
+    companion object {
+        private val queueLock = Any()
+        private val urlRegex = Regex("""https?://[^\\s<>"']+""", RegexOption.IGNORE_CASE)
+        private fun extractNormUrl(s: String): String {
+            return urlRegex.find(s)?.value?.trimEnd('.', ',', ';', ')', ']')?.lowercase() ?: ""
+        }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {
@@ -39,10 +46,7 @@ class SilentShareActivity : Activity() {
         var subject = ""
         val files = JSONArray()
 
-        if (action == Intent.ACTION_PROCESS_TEXT) {
-            val selected = incoming.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString() ?: ""
-            text = selected.trim()
-        } else if (action == Intent.ACTION_SEND) {
+        if (action == Intent.ACTION_SEND) {
             text = (incoming.getStringExtra(Intent.EXTRA_TEXT)
                 ?: incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
                 ?: "").trim()
@@ -87,33 +91,39 @@ class SilentShareActivity : Activity() {
             put("createdAt", System.currentTimeMillis())
         }
 
-        val queueFile = File(filesDir, "here_pending_shares.json")
-        val queue = try {
-            if (queueFile.exists()) JSONArray(queueFile.readText(Charsets.UTF_8)) else JSONArray()
-        } catch (_: Throwable) {
-            JSONArray()
-        }
-        val nowMs = System.currentTimeMillis()
+        val normUrl = extractNormUrl(text)
         val firstFileName = if (files.length() > 0) files.getJSONObject(0).optString("fileName", "") else ""
         val firstFileSize = if (files.length() > 0) files.getJSONObject(0).optLong("size", -1L) else -1L
-        var isDup = false
-        for (i in 0 until queue.length()) {
-            val prev = queue.optJSONObject(i) ?: continue
-            if (kotlin.math.abs(nowMs - prev.optLong("createdAt", 0L)) < 3000L &&
-                prev.optString("text", "") == text &&
-                prev.optString("subject", "") == subject) {
-                val pFiles = prev.optJSONArray("files")
-                val pName = if (pFiles != null && pFiles.length() > 0) pFiles.getJSONObject(0).optString("fileName", "") else ""
-                val pSize = if (pFiles != null && pFiles.length() > 0) pFiles.getJSONObject(0).optLong("size", -1L) else -1L
-                if (pName == firstFileName && pSize == firstFileSize) {
-                    isDup = true
-                    break
+        val nowMs = System.currentTimeMillis()
+
+        synchronized(queueLock) {
+            val queueFile = File(filesDir, "here_pending_shares.json")
+            val queue = try {
+                if (queueFile.exists()) JSONArray(queueFile.readText(Charsets.UTF_8)) else JSONArray()
+            } catch (_: Throwable) {
+                JSONArray()
+            }
+            var isDup = false
+            for (i in 0 until queue.length()) {
+                val prev = queue.optJSONObject(i) ?: continue
+                if (kotlin.math.abs(nowMs - prev.optLong("createdAt", 0L)) < 5000L) {
+                    val prevText = prev.optString("text", "")
+                    val prevUrl = extractNormUrl(prevText)
+                    val pFiles = prev.optJSONArray("files")
+                    val pName = if (pFiles != null && pFiles.length() > 0) pFiles.getJSONObject(0).optString("fileName", "") else ""
+                    val pSize = if (pFiles != null && pFiles.length() > 0) pFiles.getJSONObject(0).optLong("size", -1L) else -1L
+                    val sameUrl = normUrl.isNotEmpty() && normUrl == prevUrl
+                    val sameContent = prevText == text && pName == firstFileName && pSize == firstFileSize
+                    if (sameUrl || sameContent) {
+                        isDup = true
+                        break
+                    }
                 }
             }
-        }
-        if (!isDup) {
-            queue.put(entry)
-            queueFile.writeText(queue.toString(), Charsets.UTF_8)
+            if (!isDup) {
+                queue.put(entry)
+                queueFile.writeText(queue.toString(), Charsets.UTF_8)
+            }
         }
 
         Toast.makeText(applicationContext, "Сохранено в Here!", Toast.LENGTH_SHORT).show()
@@ -188,7 +198,8 @@ module.exports = function withSilentShareActivity(config) {
 
     // Strip SEND / SEND_MULTIPLE from MainActivity so Android only shows one Here! target (SilentShareActivity)
     app.activity.forEach((act) => {
-      if (act.$['android:name'] === '.MainActivity' && Array.isArray(act['intent-filter'])) {
+      const actName = act.$['android:name'] || '';
+      if ((actName === '.MainActivity' || actName.endsWith('.MainActivity')) && Array.isArray(act['intent-filter'])) {
         act['intent-filter'] = act['intent-filter'].filter((f) => !hasShareAction(f));
       }
     });
@@ -224,13 +235,7 @@ module.exports = function withSilentShareActivity(config) {
               { $: { 'android:mimeType': 'video/*' } },
               { $: { 'android:mimeType': '*/*' } },
             ],
-          },
-          {
-            $: { 'android:label': 'В Here!' },
-            action: [{ $: { 'android:name': 'android.intent.action.PROCESS_TEXT' } }],
-            category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
-            data: [{ $: { 'android:mimeType': 'text/plain' } }],
-          },
+          }
         ],
       });
     }

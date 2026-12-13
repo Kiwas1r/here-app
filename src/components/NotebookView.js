@@ -119,7 +119,12 @@ function matchesNotebookQuery(note, rawQuery) {
   return true;
 }
 
-const DictationWaveOverlay = React.memo(function DictationWaveOverlay({ visible, onStop }) {
+const DictationWaveOverlay = React.memo(function DictationWaveOverlay({
+  visible,
+  onStop,
+  label = 'Слушаю… отпустите, чтобы сохранить',
+  previewText = '',
+}) {
   const pulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -159,7 +164,10 @@ const DictationWaveOverlay = React.memo(function DictationWaveOverlay({ visible,
             );
           })}
         </View>
-        <Text style={styles.inlineWaveLabel}>Говорите… нажмите, чтобы остановить</Text>
+        {previewText ? (
+          <Text numberOfLines={3} style={styles.inlineWavePreview}>{previewText}</Text>
+        ) : null}
+        <Text style={styles.inlineWaveLabel}>{label}</Text>
       </TouchableOpacity>
     </View>
   );
@@ -211,18 +219,65 @@ export default function NotebookView({
   const isFolderSelectionMode = selectedFolderIds.length > 0;
   const isSelectionMode = nbPage === 1 ? isFolderSelectionMode : isNoteSelectionMode;
   const [nbVoiceListening, setNbVoiceListening] = useState(false);
-  const dictationRef = useRef({ active: false, starting: false, baseText: '', targetBlockId: null, subs: [] });
+  const [quickVoicePreview, setQuickVoicePreview] = useState('');
+  const dictationRef = useRef({
+    active: false,
+    starting: false,
+    holding: false,
+    mode: 'editor',
+    quickText: '',
+    baseText: '',
+    targetBlockId: null,
+    subs: [],
+    saveTimer: null,
+  });
 
-  const stopEditorDictation = () => {
+  const finalizeQuickVoiceNote = () => {
+    const clean = (dictationRef.current.quickText || '').trim();
+    dictationRef.current.quickText = '';
+    setQuickVoicePreview('');
+    if (!clean) return;
+    const words = clean.split(/\s+/).filter(Boolean);
+    const twoWords = words.length > 0 ? words.slice(0, 2).join(' ') : 'Голосовая мысль';
+    const ts = Date.now();
+    const newNote = {
+      id: `nb-${ts}`,
+      title: twoWords,
+      body: clean,
+      blocks: [{ id: `b-${ts}`, type: 'text', text: clean, checked: false }],
+      todos: [],
+      tags: activeTagFilter ? [activeTagFilter] : [],
+      folderId: activeFolderId !== 'all' ? activeFolderId : 'inbox',
+      pinned: false,
+      pinnedOrder: 0,
+      createdAt: ts,
+    };
+    onSaveNotes([newNote, ...notes]);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+  };
+
+  const stopEditorDictation = (shouldSaveQuick = false) => {
+    if (dictationRef.current.saveTimer) {
+      clearTimeout(dictationRef.current.saveTimer);
+      dictationRef.current.saveTimer = null;
+    }
+    const wasQuick = dictationRef.current.mode === 'quick';
     const hadSession =
       dictationRef.current.active ||
       dictationRef.current.starting ||
       (dictationRef.current.subs || []).length > 0;
     dictationRef.current.active = false;
     dictationRef.current.starting = false;
+    dictationRef.current.holding = false;
     (dictationRef.current.subs || []).forEach((s) => s?.remove?.());
     dictationRef.current.subs = [];
     setNbVoiceListening(false);
+    if (shouldSaveQuick && wasQuick) {
+      finalizeQuickVoiceNote();
+    } else {
+      dictationRef.current.quickText = '';
+      setQuickVoicePreview('');
+    }
     if (!hadSession) return;
     try {
       const { ExpoSpeechRecognitionModule } = require('expo-speech-recognition');
@@ -241,68 +296,79 @@ export default function NotebookView({
       setBatchFolderModalOpen(false);
       setBatchFolderSearch('');
       setDrawerFolderSearch('');
-      stopEditorDictation();
+      stopEditorDictation(false);
     }
   }, [visible]);
 
   useEffect(() => {
-    if (!editorVisible) {
-      stopEditorDictation();
+    if (!editorVisible && dictationRef.current.mode === 'editor') {
+      stopEditorDictation(false);
     }
   }, [editorVisible]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState !== 'active' && (dictationRef.current.active || dictationRef.current.starting)) {
-        stopEditorDictation();
+      if (nextState !== 'active' && (dictationRef.current.active || dictationRef.current.starting || dictationRef.current.holding)) {
+        stopEditorDictation(dictationRef.current.mode === 'quick');
       }
     });
     return () => {
       sub.remove();
-      stopEditorDictation();
+      stopEditorDictation(false);
     };
   }, []);
 
-  const handleToggleEditorDictation = async () => {
-    if (nbVoiceListening || dictationRef.current.active) {
-      stopEditorDictation();
-      return;
+  const startHoldDictation = async (mode = 'editor') => {
+    if (dictationRef.current.active || dictationRef.current.starting) {
+      stopEditorDictation(false);
     }
-    if (dictationRef.current.starting) return;
+    dictationRef.current.holding = true;
     dictationRef.current.starting = true;
+    dictationRef.current.mode = mode;
+    dictationRef.current.quickText = '';
+    setQuickVoicePreview('');
 
     try {
       const { ExpoSpeechRecognitionModule } = require('expo-speech-recognition');
       let perm = await ExpoSpeechRecognitionModule?.getPermissionsAsync?.();
       if (!perm?.granted) {
         perm = await ExpoSpeechRecognitionModule?.requestPermissionsAsync?.();
-      }
-      if (!dictationRef.current.starting) return;
-      if (!perm?.granted) {
-        dictationRef.current.starting = false;
-        Alert.alert('Нужен доступ к микрофону', 'Разрешите доступ к микрофону и распознаванию речи в настройках.');
+        if (!perm?.granted) {
+          stopEditorDictation(false);
+          Alert.alert('Нужен доступ к микрофону', 'Разрешите доступ к микрофону и распознаванию речи в настройках.');
+          return;
+        }
+        // Permission dialog stole focus/touch; let user hold again cleanly
+        stopEditorDictation(false);
         return;
       }
 
-      let targetId = activeSelection.blockId;
-      let baseText = '';
-      setBlocks((prev) => {
-        const currentTarget =
-          prev.find((b) => b.id === targetId && b.type === 'text') ||
-          [...prev].reverse().find((b) => b.type === 'text');
-        if (currentTarget) {
-          targetId = currentTarget.id;
-          baseText = currentTarget.text || '';
+      if (!dictationRef.current.holding) {
+        stopEditorDictation(false);
+        return;
+      }
+
+      if (mode === 'editor') {
+        let targetId = activeSelection.blockId;
+        let baseText = '';
+        setBlocks((prev) => {
+          const currentTarget =
+            prev.find((b) => b.id === targetId && b.type === 'text') ||
+            [...prev].reverse().find((b) => b.type === 'text');
+          if (currentTarget) {
+            targetId = currentTarget.id;
+            baseText = currentTarget.text || '';
+            dictationRef.current.targetBlockId = targetId;
+            dictationRef.current.baseText = baseText;
+            return prev;
+          }
+          const newBlk = { id: `b-voice-${Date.now()}`, type: 'text', text: '', checked: false };
+          targetId = newBlk.id;
           dictationRef.current.targetBlockId = targetId;
-          dictationRef.current.baseText = baseText;
-          return prev;
-        }
-        const newBlk = { id: `b-voice-${Date.now()}`, type: 'text', text: '', checked: false };
-        targetId = newBlk.id;
-        dictationRef.current.targetBlockId = targetId;
-        dictationRef.current.baseText = '';
-        return [...prev, newBlk];
-      });
+          dictationRef.current.baseText = '';
+          return [...prev, newBlk];
+        });
+      }
 
       (dictationRef.current.subs || []).forEach((s) => s?.remove?.());
       const subStart = ExpoSpeechRecognitionModule.addListener?.('start', () => {
@@ -314,6 +380,11 @@ export default function NotebookView({
         if (!dictationRef.current.active && !dictationRef.current.starting) return;
         const txt = (ev?.results?.[0]?.transcript || '').trim();
         if (!txt) return;
+        if (dictationRef.current.mode === 'quick') {
+          dictationRef.current.quickText = txt;
+          setQuickVoicePreview(txt);
+          return;
+        }
         const { targetBlockId, baseText: base } = dictationRef.current;
         const separator = !base ? '' : /[\s\n]$/.test(base) ? '' : ' ';
         const combined = `${base}${separator}${txt}`;
@@ -322,22 +393,35 @@ export default function NotebookView({
         );
       });
       const subEnd = ExpoSpeechRecognitionModule.addListener?.('end', () => {
-        stopEditorDictation();
+        stopEditorDictation(dictationRef.current.mode === 'quick');
       });
       const subErr = ExpoSpeechRecognitionModule.addListener?.('error', () => {
-        stopEditorDictation();
+        stopEditorDictation(dictationRef.current.mode === 'quick');
       });
       dictationRef.current.subs = [subStart, subResult, subEnd, subErr].filter(Boolean);
 
       dictationRef.current.active = true;
       dictationRef.current.starting = false;
       setNbVoiceListening(true);
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      ExpoSpeechRecognitionModule.start({ lang: 'ru-RU', interimResults: true, continuous: false });
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      ExpoSpeechRecognitionModule.start({ lang: 'ru-RU', interimResults: true, continuous: true });
     } catch {
-      stopEditorDictation();
+      stopEditorDictation(false);
       Alert.alert('Голосовой ввод недоступен', 'Проверьте поддержку распознавания речи на устройстве.');
     }
+  };
+
+  const releaseHoldDictation = (mode = 'editor') => {
+    if (!dictationRef.current.holding && !dictationRef.current.active && !dictationRef.current.starting) return;
+    dictationRef.current.holding = false;
+    try {
+      const { ExpoSpeechRecognitionModule } = require('expo-speech-recognition');
+      ExpoSpeechRecognitionModule?.stop?.();
+    } catch {}
+    if (dictationRef.current.saveTimer) clearTimeout(dictationRef.current.saveTimer);
+    dictationRef.current.saveTimer = setTimeout(() => {
+      stopEditorDictation(mode === 'quick');
+    }, 350);
   };
 
   useEffect(() => {
@@ -1014,6 +1098,25 @@ export default function NotebookView({
           </View>
         </ScrollView>
 
+        {!editorVisible && nbPage === 0 && !isSelectionMode ? (
+          <>
+            <DictationWaveOverlay
+              visible={nbVoiceListening && !editorVisible}
+              onStop={() => stopEditorDictation(true)}
+              label="Слушаю… отпустите, чтобы сохранить"
+              previewText={quickVoicePreview}
+            />
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPressIn={() => startHoldDictation('quick')}
+              onPressOut={() => releaseHoldDictation('quick')}
+              style={[styles.micFabMain, nbVoiceListening && styles.micFabEditorActive]}
+            >
+              <Ionicons name="mic" size={23} color="#FFFFFF" />
+            </TouchableOpacity>
+          </>
+        ) : null}
+
         {/* Bottom Page Switcher */}
         <View style={styles.bottomDotsWrap} pointerEvents="box-none">
           <View style={styles.bottomDots}>
@@ -1434,14 +1537,19 @@ export default function NotebookView({
                 </View>
               ) : null}
 
-              <DictationWaveOverlay visible={nbVoiceListening} onStop={stopEditorDictation} />
+              <DictationWaveOverlay
+                visible={nbVoiceListening && editorVisible}
+                onStop={() => stopEditorDictation(false)}
+                label="Слушаю… отпустите, чтобы закончить"
+              />
 
               <TouchableOpacity
                 activeOpacity={0.85}
-                onPress={handleToggleEditorDictation}
+                onPressIn={() => startHoldDictation('editor')}
+                onPressOut={() => releaseHoldDictation('editor')}
                 style={[styles.micFabEditor, nbVoiceListening && styles.micFabEditorActive]}
               >
-                <Ionicons name={nbVoiceListening ? 'stop' : 'mic'} size={22} color="#FFFFFF" />
+                <Ionicons name="mic" size={22} color="#FFFFFF" />
               </TouchableOpacity>
             </SafeAreaView>
           </KeyboardAvoidingView>
@@ -1836,6 +1944,31 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     elevation: 6,
     zIndex: 25,
+  },
+  micFabMain: {
+    position: 'absolute',
+    right: 18,
+    bottom: 76,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#2D5BFF',
+    shadowOpacity: 0.32,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 7,
+    zIndex: 25,
+  },
+  inlineWavePreview: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '600',
+    textAlign: 'center',
+    maxWidth: 260,
+    lineHeight: 19,
   },
   micFabEditor: {
     position: 'absolute',
