@@ -759,8 +759,7 @@ export default function NotebookView({
       })
     );
     setBatchTagInput('');
-    setBatchTagModalOpen(false);
-    setSelectedIds([]);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
   };
 
   const handleRemoveBatchTag = (tagToRemove) => {
