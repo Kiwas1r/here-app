@@ -1,8 +1,10 @@
 import React from 'react';
 import { FlexWidget, TextWidget } from 'react-native-android-widget';
 
+// Layout budget for a 4x2 cell widget (~120dp tall): 12dp outer padding leaves ~96dp.
+// Header ~24dp + 8dp gap, then two 28dp rows with 6dp between them ≈ 94dp — no overlap.
 export function HereWidget({ items = [] }) {
-  const topItems = items.filter((i) => !i.archived).slice(0, 3);
+  const topItems = items.filter((i) => !i.archived).slice(0, 2);
 
   return (
     <FlexWidget
@@ -10,10 +12,10 @@ export function HereWidget({ items = [] }) {
         height: 'match_parent',
         width: 'match_parent',
         backgroundColor: '#F4F3EE',
-        borderRadius: 22,
-        padding: 14,
+        borderRadius: 20,
+        padding: 12,
         flexDirection: 'column',
-        justifyContent: 'space-between',
+        justifyContent: 'flex-start',
       }}
     >
       <FlexWidget
@@ -28,7 +30,7 @@ export function HereWidget({ items = [] }) {
         <TextWidget
           text="Here!"
           style={{
-            fontSize: 18,
+            fontSize: 17,
             fontWeight: 'bold',
             color: '#141413',
           }}
@@ -40,7 +42,7 @@ export function HereWidget({ items = [] }) {
             backgroundColor: '#2D5BFF',
             borderRadius: 12,
             paddingHorizontal: 12,
-            paddingVertical: 5,
+            paddingVertical: 6,
             alignItems: 'center',
             justifyContent: 'center',
           }}
@@ -58,15 +60,19 @@ export function HereWidget({ items = [] }) {
 
       {topItems.length === 0 ? (
         <FlexWidget
+          clickAction="OPEN_URI"
+          clickActionData={{ uri: 'hereapp://add' }}
           style={{
             backgroundColor: '#FFFFFF',
-            borderRadius: 14,
-            padding: 12,
+            borderRadius: 12,
+            paddingHorizontal: 10,
+            paddingVertical: 8,
             width: 'match_parent',
           }}
         >
           <TextWidget
             text="Пока нет сохранённых заметок"
+            maxLines={1}
             style={{ fontSize: 12, color: '#686762' }}
           />
         </FlexWidget>
@@ -81,7 +87,7 @@ export function HereWidget({ items = [] }) {
                 backgroundColor: '#FFFFFF',
                 borderRadius: 12,
                 paddingHorizontal: 10,
-                paddingVertical: 7,
+                paddingVertical: 6,
                 width: 'match_parent',
                 flexDirection: 'row',
                 justifyContent: 'space-between',

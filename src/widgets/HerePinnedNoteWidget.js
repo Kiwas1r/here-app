@@ -14,8 +14,10 @@ function extractBlocks(note) {
   return out;
 }
 
+// 4x3 cells (~140dp): header 24dp + 8dp, then three compact one-line rows of ~23dp
+// with 5dp gaps — fits without the cards riding on top of each other.
 export function HerePinnedNoteWidget({ note = null }) {
-  const blocks = extractBlocks(note).slice(0, 5);
+  const blocks = extractBlocks(note).slice(0, 3);
 
   return (
     <FlexWidget
@@ -23,10 +25,10 @@ export function HerePinnedNoteWidget({ note = null }) {
         height: 'match_parent',
         width: 'match_parent',
         backgroundColor: '#F4F3EE',
-        borderRadius: 22,
-        padding: 14,
+        borderRadius: 20,
+        padding: 12,
         flexDirection: 'column',
-        justifyContent: 'space-between',
+        justifyContent: 'flex-start',
       }}
     >
       <FlexWidget
@@ -47,7 +49,7 @@ export function HerePinnedNoteWidget({ note = null }) {
             text={note ? note.title || 'Без названия' : 'Выберите блокнот'}
             maxLines={1}
             style={{
-              fontSize: 16,
+              fontSize: 15,
               fontWeight: 'bold',
               color: '#141413',
             }}
@@ -83,14 +85,16 @@ export function HerePinnedNoteWidget({ note = null }) {
           clickActionData={{ uri: note ? `hereapp://notebook/note/${note.id}` : 'hereapp://notebook/pick-widget' }}
           style={{
             backgroundColor: '#FFFFFF',
-            borderRadius: 14,
-            padding: 12,
+            borderRadius: 12,
+            paddingHorizontal: 10,
+            paddingVertical: 8,
             width: 'match_parent',
           }}
         >
           <TextWidget
             text={note ? 'Заметка пока пуста — нажмите, чтобы дописать' : 'Нажмите «Выбрать», чтобы закрепить блокнот'}
-            style={{ fontSize: 12, color: '#686762' }}
+            maxLines={2}
+            style={{ fontSize: 11.5, color: '#686762' }}
           />
         </FlexWidget>
       ) : (
@@ -104,8 +108,8 @@ export function HerePinnedNoteWidget({ note = null }) {
                 style={{
                   backgroundColor: '#FFFFFF',
                   borderRadius: 10,
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
+                  paddingHorizontal: 9,
+                  paddingVertical: 4,
                   width: 'match_parent',
                   flexDirection: 'row',
                   alignItems: 'center',
@@ -114,7 +118,7 @@ export function HerePinnedNoteWidget({ note = null }) {
                 <TextWidget
                   text={blk.checked ? '☑' : '☐'}
                   style={{
-                    fontSize: 14,
+                    fontSize: 13,
                     color: blk.checked ? '#2D5BFF' : '#686762',
                     marginRight: 8,
                   }}
@@ -123,7 +127,7 @@ export function HerePinnedNoteWidget({ note = null }) {
                   text={blk.text || ''}
                   maxLines={1}
                   style={{
-                    fontSize: 12,
+                    fontSize: 11.5,
                     color: blk.checked ? '#9C9A93' : '#141413',
                   }}
                 />
@@ -136,14 +140,14 @@ export function HerePinnedNoteWidget({ note = null }) {
                 style={{
                   backgroundColor: '#FFFFFF',
                   borderRadius: 10,
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
+                  paddingHorizontal: 9,
+                  paddingVertical: 4,
                   width: 'match_parent',
                 }}
               >
                 <TextWidget
                   text={blk.text || ''}
-                  maxLines={2}
+                  maxLines={1}
                   style={{ fontSize: 11.5, color: '#686762' }}
                 />
               </FlexWidget>

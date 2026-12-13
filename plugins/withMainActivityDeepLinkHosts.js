@@ -1,8 +1,8 @@
 const { withAndroidManifest } = require('@expo/config-plugins');
 
-// Every deep link the app itself handles, expressed as a host so the scheme-only filter on
-// MainActivity stops swallowing `hereapp://widget-voice`, which must open WidgetVoiceActivity
-// directly instead of showing an app chooser.
+// Every deep link the app itself handles, expressed as a host, so MainActivity no longer answers
+// a bare scheme match for links meant for other activities (previously `hereapp://widget-voice`
+// opened an app chooser).
 const SCHEMES = ['hereapp', 'com.hereapp.notes'];
 const HOSTS = ['add', 'item', 'notebook'];
 
