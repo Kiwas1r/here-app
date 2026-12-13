@@ -194,6 +194,22 @@ export default function NotebookView({
   const [batchTagModalOpen, setBatchTagModalOpen] = useState(false);
   const [batchTagInput, setBatchTagInput] = useState('');
   const [batchFolderModalOpen, setBatchFolderModalOpen] = useState(false);
+  const [batchFolderSearch, setBatchFolderSearch] = useState('');
+  const [editorVisible, setEditorVisible] = useState(false);
+  const [editingNote, setEditingNote] = useState(null);
+  const [title, setTitle] = useState('');
+  const [blocks, setBlocks] = useState([{ id: 'b-init', type: 'text', text: '', checked: false }]);
+  const [folderId, setFolderId] = useState('inbox');
+  const [tags, setTags] = useState([]);
+  const [tagInput, setTagInput] = useState('');
+  const [activeSelection, setActiveSelection] = useState({ blockId: null, start: 0, end: 0 });
+  const [undoData, setUndoData] = useState(null);
+  const undoTimerRef = useRef(null);
+  const pagerRef = useRef(null);
+  const todoSelectionRef = useRef({});
+  const isNoteSelectionMode = selectedIds.length > 0;
+  const isFolderSelectionMode = selectedFolderIds.length > 0;
+  const isSelectionMode = nbPage === 1 ? isFolderSelectionMode : isNoteSelectionMode;
   const [nbVoiceListening, setNbVoiceListening] = useState(false);
   const dictationRef = useRef({ active: false, starting: false, baseText: '', targetBlockId: null, subs: [] });
 
