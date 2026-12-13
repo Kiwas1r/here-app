@@ -93,8 +93,28 @@ class SilentShareActivity : Activity() {
         } catch (_: Throwable) {
             JSONArray()
         }
-        queue.put(entry)
-        queueFile.writeText(queue.toString(), Charsets.UTF_8)
+        val nowMs = System.currentTimeMillis()
+        val firstFileName = if (files.length() > 0) files.getJSONObject(0).optString("fileName", "") else ""
+        val firstFileSize = if (files.length() > 0) files.getJSONObject(0).optLong("size", -1L) else -1L
+        var isDup = false
+        for (i in 0 until queue.length()) {
+            val prev = queue.optJSONObject(i) ?: continue
+            if (kotlin.math.abs(nowMs - prev.optLong("createdAt", 0L)) < 3000L &&
+                prev.optString("text", "") == text &&
+                prev.optString("subject", "") == subject) {
+                val pFiles = prev.optJSONArray("files")
+                val pName = if (pFiles != null && pFiles.length() > 0) pFiles.getJSONObject(0).optString("fileName", "") else ""
+                val pSize = if (pFiles != null && pFiles.length() > 0) pFiles.getJSONObject(0).optLong("size", -1L) else -1L
+                if (pName == firstFileName && pSize == firstFileSize) {
+                    isDup = true
+                    break
+                }
+            }
+        }
+        if (!isDup) {
+            queue.put(entry)
+            queueFile.writeText(queue.toString(), Charsets.UTF_8)
+        }
 
         Toast.makeText(applicationContext, "Сохранено в Here!", Toast.LENGTH_SHORT).show()
     }

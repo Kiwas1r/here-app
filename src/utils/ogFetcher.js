@@ -32,7 +32,16 @@ function extractMetaContent(html, attrName, attrVal) {
 }
 
 function isSocialPreviewUrl(url = '') {
-  return /(instagram\.com|instagr\.am|tiktok\.com|twitter\.com|x\.com|threads\.net)/i.test(url);
+  return /(instagram\.com|instagr\.am|tiktok\.com|twitter\.com|x\.com|threads\.net|ozon\.ru|ozon\.by|wildberries\.ru|market\.yandex\.ru|avito\.ru)/i.test(url);
+}
+
+function isAntibotTitle(t = '') {
+  return /^(antibot|access denied|just a moment|доступ ограничен|attention required|cloudflare)/i.test((t || '').trim());
+}
+
+function extractJsonLdImage(html = '') {
+  const m = html.match(/"image"\s*:\s*(?:\[\s*)?"(https?:\/\/[^"\\]+)"/i);
+  return m ? decodeHtmlEntities(m[1]) : null;
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 4500) {
@@ -96,6 +105,7 @@ export async function fetchOgMetadata(rawUrl = '') {
       extractMetaContent(html, 'property', 'og:image') ||
       extractMetaContent(html, 'name', 'twitter:image') ||
       extractMetaContent(html, 'name', 'twitter:image:src') ||
+      extractJsonLdImage(html) ||
       fallbackYtImage;
 
     if (image && image.startsWith('/')) {
@@ -104,10 +114,11 @@ export async function fetchOgMetadata(rawUrl = '') {
     }
 
     const titleTagMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
-    title =
+    const rawTitle =
       extractMetaContent(html, 'property', 'og:title') ||
       extractMetaContent(html, 'name', 'twitter:title') ||
       (titleTagMatch ? decodeHtmlEntities(titleTagMatch[1]) : null);
+    title = isAntibotTitle(rawTitle) ? null : rawTitle;
 
     description =
       extractMetaContent(html, 'property', 'og:description') ||

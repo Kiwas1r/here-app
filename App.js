@@ -139,6 +139,7 @@ function HereAppScreen() {
   const isSelectionMode = selectedIds.length > 0;
 
   const updateItems = useCallback((next) => {
+    itemsRef.current = next;
     setItems(next);
     saveItems(next);
   }, []);
@@ -154,6 +155,7 @@ function HereAppScreen() {
   }, []);
 
   const updateNotebookNotes = useCallback((next) => {
+    notebookRef.current = next;
     setNotebookNotes(next);
     saveNotebookNotes(next);
     if (Platform.OS !== 'android') return;
@@ -213,13 +215,27 @@ function HereAppScreen() {
   const syncNativeShares = useCallback(async (baseItems, curFolders, curSettings) => {
     const pending = await drainNativePendingShares({ folders: curFolders, settings: curSettings });
     if (pending.length === 0) return baseItems;
-    const existingIds = new Set((baseItems || []).map((x) => x.id));
-    const existingShareIds = new Set((baseItems || []).map((x) => x.shareEntryId).filter(Boolean));
-    const fresh = pending.filter(
-      (p) => !existingIds.has(p.id) && (!p.shareEntryId || !existingShareIds.has(p.shareEntryId))
-    );
-    if (fresh.length === 0) return baseItems;
-    const merged = [...fresh, ...baseItems];
+    const currentList = itemsRef.current && itemsRef.current.length >= (baseItems || []).length ? itemsRef.current : (baseItems || []);
+    const existingIds = new Set(currentList.map((x) => x.id));
+    const existingShareIds = new Set(currentList.map((x) => x.shareEntryId).filter(Boolean));
+    const isNearDuplicate = (a, b) =>
+      Math.abs((a.createdAt || 0) - (b.createdAt || 0)) < 10000 &&
+      (a.kind || '') === (b.kind || '') &&
+      (a.fileName || '') === (b.fileName || '') &&
+      (a.fileSize || 0) === (b.fileSize || 0) &&
+      (a.url || '') === (b.url || '') &&
+      (a.note || '') === (b.note || '');
+
+    const fresh = [];
+    for (const p of pending) {
+      if (existingIds.has(p.id)) continue;
+      if (p.shareEntryId && existingShareIds.has(p.shareEntryId)) continue;
+      if (currentList.some((x) => isNearDuplicate(x, p))) continue;
+      if (fresh.some((x) => isNearDuplicate(x, p))) continue;
+      fresh.push(p);
+    }
+    if (fresh.length === 0) return currentList;
+    const merged = [...fresh, ...currentList];
     updateItems(merged);
     enrichNewItemsWithOg(fresh, curSettings);
     return merged;

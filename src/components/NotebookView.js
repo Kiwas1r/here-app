@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
+  AppState,
   Dimensions,
   KeyboardAvoidingView,
   Modal,
@@ -118,6 +119,52 @@ function matchesNotebookQuery(note, rawQuery) {
   return true;
 }
 
+const DictationWaveOverlay = React.memo(function DictationWaveOverlay({ visible, onStop }) {
+  const pulse = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!visible) {
+      pulse.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 520, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0, duration: 520, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [visible, pulse]);
+
+  if (!visible) return null;
+
+  const bars = [0.35, 0.75, 1.0, 0.5, 0.9, 0.45, 0.8, 0.6, 0.35];
+  return (
+    <View style={styles.inlineWaveWrap} pointerEvents="box-none">
+      <TouchableOpacity activeOpacity={0.9} onPress={onStop} style={styles.inlineWavePill}>
+        <View style={styles.inlineWaveBars}>
+          {bars.map((base, idx) => {
+            const minScale = Math.max(0.25, base * 0.45);
+            const maxScale = Math.min(1.0, base * 1.15);
+            const scaleY =
+              idx % 2 === 0
+                ? pulse.interpolate({ inputRange: [0, 1], outputRange: [minScale, maxScale] })
+                : pulse.interpolate({ inputRange: [0, 1], outputRange: [maxScale, minScale] });
+            return (
+              <Animated.View
+                key={idx}
+                style={[styles.inlineWaveBar, { transform: [{ scaleY }] }]}
+              />
+            );
+          })}
+        </View>
+        <Text style={styles.inlineWaveLabel}>Говорите… нажмите, чтобы остановить</Text>
+      </TouchableOpacity>
+    </View>
+  );
+});
+
 export default function NotebookView({
   visible,
   notes = [],
@@ -148,28 +195,25 @@ export default function NotebookView({
   const [batchTagInput, setBatchTagInput] = useState('');
   const [batchFolderModalOpen, setBatchFolderModalOpen] = useState(false);
   const [nbVoiceListening, setNbVoiceListening] = useState(false);
-  const dictationRef = useRef({ active: false, baseText: '', targetBlockId: null, subs: [] });
-  const waveBars = useRef(Array.from({ length: 9 }, () => new Animated.Value(0.35))).current;
-  const [batchFolderSearch, setBatchFolderSearch] = useState('');
+  const dictationRef = useRef({ active: false, starting: false, baseText: '', targetBlockId: null, subs: [] });
 
-  // Clean Light Obsidian Editor state (Inline text + checkbox blocks, no Markdown)
-  const [editorVisible, setEditorVisible] = useState(false);
-  const [editingNote, setEditingNote] = useState(null);
-  const [title, setTitle] = useState('');
-  const [blocks, setBlocks] = useState([]);
-  const [folderId, setFolderId] = useState('inbox');
-  const [tags, setTags] = useState([]);
-  const [tagInput, setTagInput] = useState('');
-  const [activeSelection, setActiveSelection] = useState({ blockId: null, start: 0, end: 0 });
-  const todoSelectionRef = useRef({});
-
-  const [undoData, setUndoData] = useState(null);
-  const undoTimerRef = useRef(null);
-  const pagerRef = useRef(null);
-
-  const isNoteSelectionMode = selectedIds.length > 0;
-  const isFolderSelectionMode = selectedFolderIds.length > 0;
-  const isSelectionMode = nbPage === 1 ? isFolderSelectionMode : isNoteSelectionMode;
+  const stopEditorDictation = () => {
+    const hadSession =
+      dictationRef.current.active ||
+      dictationRef.current.starting ||
+      (dictationRef.current.subs || []).length > 0;
+    dictationRef.current.active = false;
+    dictationRef.current.starting = false;
+    (dictationRef.current.subs || []).forEach((s) => s?.remove?.());
+    dictationRef.current.subs = [];
+    setNbVoiceListening(false);
+    if (!hadSession) return;
+    try {
+      const { ExpoSpeechRecognitionModule } = require('expo-speech-recognition');
+      ExpoSpeechRecognitionModule?.stop?.();
+      ExpoSpeechRecognitionModule?.abort?.();
+    } catch {}
+  };
 
   useEffect(() => {
     if (!visible) {
@@ -186,60 +230,44 @@ export default function NotebookView({
   }, [visible]);
 
   useEffect(() => {
-    if (!nbVoiceListening) {
-      waveBars.forEach((v) => v.setValue(0.3));
-      return;
+    if (!editorVisible) {
+      stopEditorDictation();
     }
-    const loops = waveBars.map((val, idx) =>
-      Animated.loop(
-        Animated.sequence([
-          Animated.delay(idx * 65),
-          Animated.timing(val, { toValue: 1, duration: 240, useNativeDriver: true }),
-          Animated.timing(val, { toValue: 0.25, duration: 260, useNativeDriver: true }),
-        ])
-      )
-    );
-    loops.forEach((l) => l.start());
-    return () => loops.forEach((l) => l.stop());
-  }, [nbVoiceListening, waveBars]);
-
-  const stopEditorDictation = () => {
-    if (!dictationRef.current.active && (dictationRef.current.subs || []).length === 0) {
-      setNbVoiceListening(false);
-      return;
-    }
-    dictationRef.current.active = false;
-    try {
-      const { ExpoSpeechRecognitionModule } = require('expo-speech-recognition');
-      ExpoSpeechRecognitionModule?.stop?.();
-    } catch {}
-    (dictationRef.current.subs || []).forEach((s) => s?.remove?.());
-    dictationRef.current.subs = [];
-    setNbVoiceListening(false);
-  };
+  }, [editorVisible]);
 
   useEffect(() => {
-    return () => {
-      if (dictationRef.current.active) {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active' && (dictationRef.current.active || dictationRef.current.starting)) {
         stopEditorDictation();
       }
+    });
+    return () => {
+      sub.remove();
+      stopEditorDictation();
     };
   }, []);
 
   const handleToggleEditorDictation = async () => {
-    if (nbVoiceListening) {
+    if (nbVoiceListening || dictationRef.current.active) {
       stopEditorDictation();
       return;
     }
+    if (dictationRef.current.starting) return;
+    dictationRef.current.starting = true;
+
     try {
       const { ExpoSpeechRecognitionModule } = require('expo-speech-recognition');
-      const perm = await ExpoSpeechRecognitionModule?.requestPermissionsAsync?.();
+      let perm = await ExpoSpeechRecognitionModule?.getPermissionsAsync?.();
       if (!perm?.granted) {
+        perm = await ExpoSpeechRecognitionModule?.requestPermissionsAsync?.();
+      }
+      if (!dictationRef.current.starting) return;
+      if (!perm?.granted) {
+        dictationRef.current.starting = false;
         Alert.alert('Нужен доступ к микрофону', 'Разрешите доступ к микрофону и распознаванию речи в настройках.');
         return;
       }
 
-      // Pick active text block or last text block (or append a new text block)
       let targetId = activeSelection.blockId;
       let baseText = '';
       setBlocks((prev) => {
@@ -261,7 +289,13 @@ export default function NotebookView({
       });
 
       (dictationRef.current.subs || []).forEach((s) => s?.remove?.());
+      const subStart = ExpoSpeechRecognitionModule.addListener?.('start', () => {
+        dictationRef.current.active = true;
+        dictationRef.current.starting = false;
+        setNbVoiceListening(true);
+      });
       const subResult = ExpoSpeechRecognitionModule.addListener?.('result', (ev) => {
+        if (!dictationRef.current.active && !dictationRef.current.starting) return;
         const txt = (ev?.results?.[0]?.transcript || '').trim();
         if (!txt) return;
         const { targetBlockId, baseText: base } = dictationRef.current;
@@ -277,12 +311,13 @@ export default function NotebookView({
       const subErr = ExpoSpeechRecognitionModule.addListener?.('error', () => {
         stopEditorDictation();
       });
-      dictationRef.current.subs = [subResult, subEnd, subErr].filter(Boolean);
+      dictationRef.current.subs = [subStart, subResult, subEnd, subErr].filter(Boolean);
 
       dictationRef.current.active = true;
+      dictationRef.current.starting = false;
       setNbVoiceListening(true);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      ExpoSpeechRecognitionModule.start({ lang: 'ru-RU', interimResults: true });
+      ExpoSpeechRecognitionModule.start({ lang: 'ru-RU', interimResults: true, continuous: false });
     } catch {
       stopEditorDictation();
       Alert.alert('Голосовой ввод недоступен', 'Проверьте поддержку распознавания речи на устройстве.');
@@ -396,6 +431,7 @@ export default function NotebookView({
   };
 
   const handleSaveEditor = () => {
+    stopEditorDictation();
     const hasContent =
       title.trim().length > 0 ||
       blocks.some((b) => (b.text || '').trim().length > 0 || b.type === 'todo');
@@ -1382,31 +1418,7 @@ export default function NotebookView({
                 </View>
               ) : null}
 
-              {nbVoiceListening ? (
-                <View style={styles.inlineWaveWrap} pointerEvents="box-none">
-                  <TouchableOpacity
-                    activeOpacity={0.9}
-                    onPress={stopEditorDictation}
-                    style={styles.inlineWavePill}
-                  >
-                    <View style={styles.inlineWaveBars}>
-                      {waveBars.map((bar, idx) => (
-                        <Animated.View
-                          key={idx}
-                          style={[
-                            styles.inlineWaveBar,
-                            {
-                              transform: [{ scaleY: bar }],
-                              opacity: bar.interpolate({ inputRange: [0.25, 1], outputRange: [0.55, 1] }),
-                            },
-                          ]}
-                        />
-                      ))}
-                    </View>
-                    <Text style={styles.inlineWaveLabel}>Говорите… нажмите, чтобы остановить</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
+              <DictationWaveOverlay visible={nbVoiceListening} onStop={stopEditorDictation} />
 
               <TouchableOpacity
                 activeOpacity={0.85}

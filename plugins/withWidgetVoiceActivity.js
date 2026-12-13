@@ -43,12 +43,10 @@ class WidgetVoiceActivity : Activity() {
         override fun run() {
             pulseTick++
             waveBars.forEachIndexed { idx, bar ->
-                val base = 10 + ((idx * 7 + pulseTick * 5) % 18)
-                val lp = bar.layoutParams
-                lp.height = dp(base)
-                bar.layoutParams = lp
+                val factor = 0.4f + (((idx * 3 + pulseTick) % 6) * 0.12f)
+                bar.scaleY = factor
             }
-            mainHandler.postDelayed(this, 130)
+            mainHandler.postDelayed(this, 140)
         }
     }
 
@@ -168,10 +166,8 @@ class WidgetVoiceActivity : Activity() {
                 override fun onRmsChanged(rmsdB: Float) {
                     val scale = (rmsdB.coerceIn(0f, 10f) / 10f)
                     waveBars.forEachIndexed { idx, bar ->
-                        val h = (10 + (scale * 20) + ((idx % 3) * 3)).toInt().coerceIn(8, 30)
-                        val lp = bar.layoutParams
-                        lp.height = dp(h)
-                        bar.layoutParams = lp
+                        val factor = (0.35f + scale * 0.7f + ((idx % 3) * 0.1f)).coerceIn(0.3f, 1.15f)
+                        bar.scaleY = factor
                     }
                 }
                 override fun onBufferReceived(buffer: ByteArray?) {}
@@ -248,6 +244,13 @@ class WidgetVoiceActivity : Activity() {
         finish()
         @Suppress("DEPRECATION")
         overridePendingTransition(0, 0)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            finishAndSave()
+        }
     }
 
     override fun onDestroy() {

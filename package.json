@@ -6,7 +6,8 @@
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "check": "node -e \"const fs=require('fs'),path=require('path'),babel=require('@babel/core');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()&&!['node_modules','.git','.expo'].includes(e.name)?walk(path.join(d,e.name)):e.name.endsWith('.js')?[path.join(d,e.name)]:[]);const files=walk('.');files.forEach(f=>babel.parseSync(fs.readFileSync(f,'utf8'),{filename:f,presets:['babel-preset-expo']}));console.log('OK:',files.length,'files parsed cleanly');\""
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.1.2",
