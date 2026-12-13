@@ -100,7 +100,6 @@ export default function NoteBlock({
   const kindBadge = KIND_BADGE[kind] || null;
   const isSpecialMedia = kind === 'video' || kind === 'file' || kind === 'voice' || kind === 'place';
   const bentoSize = hasCover || kind === 'video' ? 'lg' : !item.url && !isSpecialMedia ? 'sm' : 'md';
-  const isDimmed = Boolean(item.read && !selected);
 
   const widthStyle = bentoSize === 'lg' ? styles.fullCard : styles.twoColCard;
 
@@ -137,7 +136,6 @@ export default function NoteBlock({
         widthStyle,
         bentoSize === 'sm' && styles.smallCard,
         selected && styles.selectedCard,
-        isDimmed && styles.readCard,
       ]}
     >
       <View style={styles.headerRow}>
@@ -317,14 +315,22 @@ export default function NoteBlock({
         ) : null}
 
         <View style={styles.footerMetaRow}>
-          {folder && folderPalette ? (
-            <View style={[styles.folderDotRow, { backgroundColor: folderPalette.bg }]}>
-              <View style={[styles.folderDot, { backgroundColor: folderPalette.accent }]} />
-              <Text numberOfLines={1} style={[styles.folderLabel, { color: folderPalette.text }]}>
-                {folder.name}
-              </Text>
-            </View>
-          ) : null}
+          <View style={styles.footerMetaLeft}>
+            {folder && folderPalette ? (
+              <View style={[styles.folderDotRow, { backgroundColor: folderPalette.bg }]}>
+                <View style={[styles.folderDot, { backgroundColor: folderPalette.accent }]} />
+                <Text numberOfLines={1} style={[styles.folderLabel, { color: folderPalette.text }]}>
+                  {folder.name}
+                </Text>
+              </View>
+            ) : null}
+            {item.read ? (
+              <View style={styles.readPill}>
+                <Ionicons name="checkmark" size={9} color="#0F766E" />
+                <Text style={styles.readPillText}>прочитан</Text>
+              </View>
+            ) : null}
+          </View>
           {showTime && item.createdAt ? (
             <Text style={styles.timeText}>{formatShortTime(item.createdAt)}</Text>
           ) : null}
@@ -351,9 +357,6 @@ const styles = StyleSheet.create({
     borderColor: COLORS.primary,
     borderWidth: 2,
     backgroundColor: '#F5F8FF',
-  },
-  readCard: {
-    opacity: 0.6,
   },
   twoColCard: {
     width: '48.5%',
@@ -603,6 +606,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 6,
+  },
+  footerMetaLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  readPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#E6F7F5',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#B9E7E2',
+  },
+  readPillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#0F766E',
   },
   folderDotRow: {
     alignSelf: 'flex-start',
