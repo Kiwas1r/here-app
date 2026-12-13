@@ -3,7 +3,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { HereWidget } from './HereWidget';
 import { HereNotebookWidget } from './HereNotebookWidget';
 import { HerePinnedNoteWidget } from './HerePinnedNoteWidget';
-import { HereVoiceWidget } from './HereVoiceWidget';
 
 const ITEMS_KEY = '@here_app_items_v2';
 const NOTEBOOK_KEY = '@here_app_notebook_v1';
@@ -41,11 +40,6 @@ export async function widgetTaskHandler(props) {
         props.renderWidget(<HerePinnedNoteWidget note={target} />);
       } catch {}
     }
-    return;
-  }
-
-  if (widgetName === 'HereVoiceWidget') {
-    props.renderWidget(<HereVoiceWidget />);
     return;
   }
 

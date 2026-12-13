@@ -103,9 +103,6 @@ function HereAppScreen() {
   const [initialNbNoteId, setInitialNbNoteId] = useState(null);
   const [widgetPickerVisible, setWidgetPickerVisible] = useState(false);
   const [widgetPickerSearch, setWidgetPickerSearch] = useState('');
-  const [voiceModalVisible, setVoiceModalVisible] = useState(false);
-  const [voiceText, setVoiceText] = useState('');
-  const [voiceListening, setVoiceListening] = useState(false);
 
   const [activeItem, setActiveItem] = useState(null);
   const [inlinePhotoUri, setInlinePhotoUri] = useState(null);
@@ -1472,104 +1469,6 @@ function HereAppScreen() {
         </View>
       </Modal>
 
-      {/* Voice Dictation Modal (from HereVoiceWidget) */}
-      <Modal
-        visible={voiceModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          setVoiceListening(false);
-          setVoiceModalVisible(false);
-        }}
-      >
-        <View style={styles.quickModalBackdrop}>
-          <View style={styles.quickModalCard}>
-            <View style={styles.quickModalHeader}>
-              <Text style={styles.quickModalTitle}>Диктофон • Блокнот</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  setVoiceListening(false);
-                  setVoiceModalVisible(false);
-                }}
-              >
-                <Ionicons name="close" size={20} color={COLORS.inkMuted} />
-              </TouchableOpacity>
-            </View>
-            <TouchableOpacity
-              onPress={async () => {
-                if (voiceListening) {
-                  setVoiceListening(false);
-                  try {
-                    const mod = require('expo-speech-recognition');
-                    mod?.ExpoSpeechRecognitionModule?.stop();
-                  } catch {}
-                  return;
-                }
-                setVoiceListening(true);
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-                try {
-                  const mod = require('expo-speech-recognition');
-                  const rec = mod?.ExpoSpeechRecognitionModule;
-                  if (rec) {
-                    const perm = await rec.requestPermissionsAsync();
-                    if (perm?.granted) {
-                      rec.addListener?.('result', (ev) => {
-                        const txt = ev?.results?.[0]?.transcript;
-                        if (txt) setVoiceText(txt);
-                      });
-                      rec.start({ lang: 'ru-RU', interimResults: true });
-                    }
-                  }
-                } catch {}
-              }}
-              style={[styles.voiceMicBtn, voiceListening && styles.voiceMicBtnActive]}
-            >
-              <Ionicons name={voiceListening ? 'stop' : 'mic'} size={24} color="#FFFFFF" />
-              <Text style={styles.voiceMicBtnText}>
-                {voiceListening ? 'Слушаю… нажмите, чтобы остановить' : 'Нажмите и диктуйте мысль'}
-              </Text>
-            </TouchableOpacity>
-            <TextInput
-              value={voiceText}
-              onChangeText={setVoiceText}
-              placeholder="Распознанный текст появится здесь (или введите вручную)..."
-              placeholderTextColor={COLORS.inkSoft}
-              multiline
-              textAlignVertical="top"
-              style={styles.quickModalTextarea}
-            />
-            <TouchableOpacity
-              onPress={() => {
-                setVoiceListening(false);
-                if (!voiceText.trim()) {
-                  setVoiceModalVisible(false);
-                  return;
-                }
-                const txt = voiceText.trim();
-                const nextNote = {
-                  id: `nb-${Date.now()}`,
-                  title: txt.split(/\n|[.!?]/)[0].slice(0, 42) || 'Голосовая заметка',
-                  body: txt,
-                  blocks: [{ id: `b-${Date.now()}`, type: 'text', text: txt }],
-                  todos: [],
-                  tags: ['голос'],
-                  folderId: 'inbox',
-                  pinned: false,
-                  pinnedOrder: 0,
-                  createdAt: Date.now(),
-                };
-                updateNotebookNotes([nextNote, ...notebookNotes]);
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-                setVoiceModalVisible(false);
-              }}
-              style={styles.quickModalSaveBtn}
-            >
-              <Text style={styles.quickModalSaveText}>Сохранить в Блокнот</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
       <NotebookView
         visible={notebookVisible}
         notes={notebookNotes}
@@ -1977,19 +1876,6 @@ const styles = StyleSheet.create({
   pickerNoteRowActive: { backgroundColor: COLORS.primarySoft, borderWidth: 1, borderColor: '#BDD0FF' },
   pickerNoteTitle: { fontSize: 13.5, fontWeight: '800', color: COLORS.ink },
   pickerNoteSub: { fontSize: 11.5, color: COLORS.inkMuted, marginTop: 2 },
-  voiceMicBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    backgroundColor: COLORS.primary,
-    borderRadius: 16,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    marginBottom: 10,
-  },
-  voiceMicBtnActive: { backgroundColor: COLORS.danger },
-  voiceMicBtnText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
   inlineMediaBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.95)',

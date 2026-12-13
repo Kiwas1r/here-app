@@ -17,11 +17,12 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
 import { shareItemOut } from '../utils/shareHandler';
 import { Audio, ResizeMode, Video } from 'expo-av';
 import { COLORS, detectPlatform } from '../constants/theme';
 import { fetchReadableArticle } from '../utils/articleReader';
-import { extractYouTubeId } from '../utils/ogFetcher';
+import { extractYouTubeId, saveCoverFromUri } from '../utils/ogFetcher';
 import { resolveItemKind } from './NoteBlock';
 import { cancelItemReminder, formatReminderLabel, scheduleItemReminder } from '../utils/reminders';
 
@@ -61,6 +62,8 @@ export default function BlockDetailModal({
   const [image, setImage] = useState(null);
   const [imgError, setImgError] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [coverUrlInput, setCoverUrlInput] = useState('');
   const [folderId, setFolderId] = useState('inbox');
   const [tags, setTags] = useState([]);
   const [tagInput, setTagInput] = useState('');
@@ -95,6 +98,8 @@ export default function BlockDetailModal({
       setImage(item.image || null);
       setImgError(false);
       setPreviewBusy(false);
+      setCoverBusy(false);
+      setCoverUrlInput('');
       setFolderId(item.folderId || 'inbox');
       setTags(item.tags || []);
       setTagInput('');
@@ -268,6 +273,53 @@ export default function BlockDetailModal({
     }
   };
 
+  const handlePickCoverFromGallery = async () => {
+    if (coverBusy) return;
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Нужен доступ к галерее', 'Разрешите доступ к фото в настройках устройства.');
+        return;
+      }
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.85,
+      });
+      if (res.canceled || !res.assets?.[0]) return;
+      setCoverBusy(true);
+      const saved = await saveCoverFromUri(res.assets[0].uri);
+      setImage(saved || res.assets[0].uri);
+      setImgError(false);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } catch {
+      Alert.alert('Не получилось', 'Не удалось взять фото из галереи.');
+    } finally {
+      setCoverBusy(false);
+    }
+  };
+
+  const handleCoverFromUrl = async () => {
+    const raw = coverUrlInput.trim();
+    if (!raw || coverBusy) return;
+    const target = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    setCoverBusy(true);
+    try {
+      const saved = await saveCoverFromUri(target);
+      if (!saved) {
+        Alert.alert('Не получилось', 'По этой ссылке картинка не загрузилась. Проверьте адрес.');
+        return;
+      }
+      setImage(saved);
+      setImgError(false);
+      setCoverUrlInput('');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } catch {
+      Alert.alert('Не получилось', 'Не удалось загрузить картинку по ссылке.');
+    } finally {
+      setCoverBusy(false);
+    }
+  };
+
   const handleSave = () => {
     const pendingTag = tagInput.trim().replace(/^#/, '').toLowerCase();
     const finalTags = pendingTag && !tags.includes(pendingTag) ? [...tags, pendingTag] : tags;
@@ -412,6 +464,47 @@ export default function BlockDetailModal({
                   useNativeControls
                   resizeMode={ResizeMode.CONTAIN}
                 />
+              </View>
+            ) : null}
+
+            {/* Manual cover: shown when the site refused a preview or the cover failed to load */}
+            {!displayCover || imgError ? (
+              <View style={styles.coverEmpty}>
+                <View style={styles.coverEmptyTop}>
+                  <Ionicons name="image-outline" size={20} color={COLORS.inkMuted} />
+                  <Text style={styles.coverEmptyTitle}>Обложки нет — поставьте свою</Text>
+                </View>
+                <TouchableOpacity
+                  onPress={handlePickCoverFromGallery}
+                  disabled={coverBusy}
+                  style={[styles.coverAddBtn, coverBusy && styles.readerChipBusy]}
+                >
+                  <Ionicons name="images-outline" size={16} color="#FFFFFF" />
+                  <Text style={styles.coverAddBtnText}>
+                    {coverBusy ? 'Готовим…' : 'Из галереи'}
+                  </Text>
+                </TouchableOpacity>
+                <View style={styles.coverUrlRow}>
+                  <TextInput
+                    value={coverUrlInput}
+                    onChangeText={setCoverUrlInput}
+                    placeholder="или вставьте ссылку на картинку"
+                    placeholderTextColor={COLORS.inkSoft}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={styles.coverUrlInput}
+                  />
+                  <TouchableOpacity
+                    onPress={handleCoverFromUrl}
+                    disabled={coverBusy}
+                    style={[
+                      styles.coverUrlBtn,
+                      (!coverUrlInput.trim() || coverBusy) && styles.readerChipBusy,
+                    ]}
+                  >
+                    <Text style={styles.coverUrlBtnText}>Взять</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             ) : null}
 
@@ -718,6 +811,47 @@ const styles = StyleSheet.create({
   },
   readerChipText: { fontSize: 12, fontWeight: '700', color: COLORS.primary },
   readerChipBusy: { opacity: 0.6 },
+  coverEmpty: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#D8D5CD',
+    backgroundColor: '#FBFAF6',
+    padding: 14,
+    gap: 10,
+    marginBottom: 12,
+  },
+  coverEmptyTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  coverEmptyTitle: { fontSize: 13, fontWeight: '700', color: COLORS.inkMuted },
+  coverAddBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: COLORS.primary,
+    borderRadius: 12,
+    paddingVertical: 10,
+  },
+  coverAddBtnText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
+  coverUrlRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  coverUrlInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#E2E0D9',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 12.5,
+    color: COLORS.ink,
+    backgroundColor: '#FFFFFF',
+  },
+  coverUrlBtn: {
+    backgroundColor: COLORS.primarySoft,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  coverUrlBtnText: { fontSize: 12.5, fontWeight: '800', color: COLORS.primary },
   videoPlayerBox: {
     marginTop: 12,
     borderRadius: 18,

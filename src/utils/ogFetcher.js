@@ -231,6 +231,33 @@ export async function fetchOgMetadata(rawUrl = '') {
   return { image: image || fallbackYtImage, title, description };
 }
 
+/**
+ * Persists a user-picked cover (gallery file, content:// or data URI) next to the downloaded
+ * covers, because picker cache files can be purged by the system at any time.
+ */
+export async function saveCoverFromUri(uri = '') {
+  if (!uri || !/^(file|content|data|https?):/i.test(uri)) return null;
+  if (/^https?:/i.test(uri)) return cacheCoverImage(uri);
+  try {
+    const dirInfo = await FileSystem.getInfoAsync(COVERS_DIR);
+    if (!dirInfo.exists) {
+      await FileSystem.makeDirectoryAsync(COVERS_DIR, { intermediates: true });
+    }
+    const extMatch = (uri.split('?')[0].match(/\.(jpe?g|png|webp|gif)$/i) || [])[1];
+    const ext = (extMatch || 'jpg').toLowerCase();
+    const dest = `${COVERS_DIR}own-${simpleHash(`${uri}-${Date.now()}`)}.${ext}`;
+    await FileSystem.copyAsync({ from: uri, to: dest });
+    const saved = await FileSystem.getInfoAsync(dest);
+    if (!saved.exists || (saved.size || 0) < 512) {
+      await FileSystem.deleteAsync(dest, { idempotent: true });
+      return null;
+    }
+    return dest;
+  } catch {
+    return null;
+  }
+}
+
 function simpleHash(str = '') {
   let h = 5381;
   for (let i = 0; i < str.length; i += 1) {

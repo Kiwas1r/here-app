@@ -2,7 +2,7 @@
   "expo": {
     "name": "Here!",
     "slug": "here-app",
-    "version": "1.8.0",
+    "version": "1.9.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "scheme": "hereapp",
@@ -78,7 +78,7 @@
               "minHeight": "120dp",
               "targetCellWidth": 4,
               "targetCellHeight": 2,
-              "description": "Кнопка + и 3 последние сохранённые заметки",
+              "description": "Кнопка + и 2 последние сохранённые заметки",
               "resizeMode": "horizontal|vertical",
               "updatePeriodMillis": 1800000
             },
@@ -89,7 +89,7 @@
               "minHeight": "120dp",
               "targetCellWidth": 4,
               "targetCellHeight": 2,
-              "description": "Быстрая запись мыслей и 3 последние заметки из Блокнота",
+              "description": "Быстрая запись мыслей и 2 последние заметки из Блокнота",
               "resizeMode": "horizontal|vertical",
               "updatePeriodMillis": 1800000
             },
@@ -103,24 +103,12 @@
               "description": "Показывает выбранный блокнот, текст и интерактивные чек-боксы",
               "resizeMode": "horizontal|vertical",
               "updatePeriodMillis": 1800000
-            },
-            {
-              "name": "HereVoiceWidget",
-              "label": "Here! — Диктофон",
-              "minWidth": "180dp",
-              "minHeight": "70dp",
-              "targetCellWidth": 3,
-              "targetCellHeight": 1,
-              "description": "Быстрая голосовая запись мыслей в Блокнот",
-              "resizeMode": "horizontal",
-              "updatePeriodMillis": 0
             }
           ]
         }
       ],
       "./plugins/withQuickSettingsTile.js",
       "./plugins/withSilentShareActivity.js",
-      "./plugins/withWidgetVoiceActivity.js",
       "./plugins/withMainActivityDeepLinkHosts.js"
     ],
     "icon": "./assets/icon.png"
