@@ -6,6 +6,7 @@ import {
   Dimensions,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Platform,
   ScrollView,
   StyleSheet,
@@ -172,6 +173,93 @@ const DictationWaveOverlay = React.memo(function DictationWaveOverlay({
     </View>
   );
 });
+
+const NOTEBOOK_CARD_GAP = 10;
+const NOTEBOOK_GRID_WIDTH = SCREEN_WIDTH - 32;
+const NOTEBOOK_HALF_WIDTH = (NOTEBOOK_GRID_WIDTH - NOTEBOOK_CARD_GAP) / 2;
+const NOTEBOOK_FULL_WIDTH = NOTEBOOK_GRID_WIDTH;
+
+function clampWidth(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Wrapper that lets a single selected note be pulled wider (1 → 2 columns) with
+ * grab handles on both edges, snapping softly to the two supported widths.
+ */
+function ResizableNoteCard({ wide, onCommit, children }) {
+  const halfWidth = NOTEBOOK_HALF_WIDTH;
+  const fullWidth = NOTEBOOK_FULL_WIDTH;
+  const anim = useRef(new Animated.Value(wide ? fullWidth : halfWidth)).current;
+  const widthRef = useRef(wide ? fullWidth : halfWidth);
+  const dragStartRef = useRef(widthRef.current);
+
+  const springTo = (target) => {
+    widthRef.current = target;
+    Animated.spring(anim, {
+      toValue: target,
+      useNativeDriver: false,
+      friction: 9,
+      tension: 70,
+    }).start();
+  };
+
+  useEffect(() => {
+    springTo(wide ? fullWidth : halfWidth);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wide]);
+
+  const responders = useMemo(() => {
+    const build = (side) =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: () => {
+          dragStartRef.current = widthRef.current;
+          Haptics.selectionAsync().catch(() => {});
+        },
+        onPanResponderMove: (_, gesture) => {
+          const delta = side === 'right' ? gesture.dx : -gesture.dx;
+          const next = clampWidth(dragStartRef.current + delta, halfWidth, fullWidth);
+          widthRef.current = next;
+          anim.setValue(next);
+        },
+        onPanResponderRelease: (_, gesture) => {
+          const delta = side === 'right' ? gesture.dx : -gesture.dx;
+          const next = clampWidth(dragStartRef.current + delta, halfWidth, fullWidth);
+          const nextWide = next > (halfWidth + fullWidth) / 2;
+          springTo(nextWide ? fullWidth : halfWidth);
+          if (nextWide !== wide) onCommit(nextWide);
+        },
+        onPanResponderTerminate: () => {
+          springTo(wide ? fullWidth : halfWidth);
+        },
+      });
+    return { left: build('left'), right: build('right') };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [halfWidth, fullWidth, wide, onCommit]);
+
+  return (
+    <Animated.View style={[styles.resizableCard, { width: anim }]}>
+      {children}
+      <View style={styles.resizeHandleLeft} {...responders.left.panHandlers}>
+        <View style={styles.resizeHandle}>
+          {[0, 1, 2].map((i) => (
+            <View key={i} style={styles.resizeGrip} />
+          ))}
+        </View>
+      </View>
+      <View style={styles.resizeHandleRight} {...responders.right.panHandlers}>
+        <View style={styles.resizeHandle}>
+          {[0, 1, 2].map((i) => (
+            <View key={i} style={styles.resizeGrip} />
+          ))}
+        </View>
+      </View>
+    </Animated.View>
+  );
+}
 
 export default function NotebookView({
   visible,
@@ -773,6 +861,11 @@ export default function NotebookView({
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
   };
 
+  const handleResizeNote = (noteId, wide) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    onSaveNotes(notes.map((n) => (n.id === noteId ? { ...n, wide: Boolean(wide) } : n)));
+  };
+
   const handleAddEditorTag = (custom) => {
     const clean = (custom || tagInput).trim().replace(/^#/, '').toLowerCase();
     if (clean && !tags.includes(clean)) setTags([...tags, clean]);
@@ -870,9 +963,9 @@ export default function NotebookView({
               </TouchableOpacity>
               <View>
                 <Text style={styles.logo}>Блокнот</Text>
-                <Text style={styles.subtitle}>
-                  {activeTagFilter ? `#${activeTagFilter}` : 'Встряхните телефон для выхода'}
-                </Text>
+                {activeTagFilter ? (
+                  <Text style={styles.subtitle}>#{activeTagFilter}</Text>
+                ) : null}
               </View>
             </View>
             <View style={styles.headerActions}>
@@ -972,9 +1065,8 @@ export default function NotebookView({
                       (b) => b.type === 'todo' || (b.text || '').trim().length > 0
                     );
 
-                    return (
+                    const card = (
                       <TouchableOpacity
-                        key={note.id}
                         activeOpacity={0.85}
                         onPress={() => (isNoteSelectionMode ? toggleSelect(note.id) : openEditor(note))}
                         onLongPress={() => {
@@ -1046,6 +1138,30 @@ export default function NotebookView({
                           ) : null}
                         </View>
                       </TouchableOpacity>
+                    );
+
+                    if (selected && selectedIds.length === 1) {
+                      return (
+                        <ResizableNoteCard
+                          key={note.id}
+                          wide={Boolean(note.wide)}
+                          onCommit={(nextWide) => handleResizeNote(note.id, nextWide)}
+                        >
+                          {card}
+                        </ResizableNoteCard>
+                      );
+                    }
+
+                    return (
+                      <View
+                        key={note.id}
+                        style={[
+                          styles.cardSlot,
+                          { width: note.wide ? NOTEBOOK_FULL_WIDTH : NOTEBOOK_HALF_WIDTH },
+                        ]}
+                      >
+                        {card}
+                      </View>
                     );
                   })}
                 </View>
@@ -1690,8 +1806,55 @@ const styles = StyleSheet.create({
   filterChipTextActive: { color: COLORS.primary },
   mainScroll: { paddingBottom: 90 },
   gridWrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', paddingHorizontal: 16 },
+  cardSlot: { marginBottom: 0 },
+  resizableCard: { position: 'relative' },
+  resizeHandleLeft: {
+    position: 'absolute',
+    left: -14,
+    top: '50%',
+    marginTop: -40,
+    height: 80,
+    width: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 6,
+  },
+  resizeHandleRight: {
+    position: 'absolute',
+    right: -14,
+    top: '50%',
+    marginTop: -40,
+    height: 80,
+    width: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 6,
+  },
+  resizeHandle: {
+    width: 20,
+    height: 58,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    shadowColor: '#1F2937',
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
+  },
+  resizeGrip: {
+    width: 3,
+    height: 3.5,
+    borderRadius: 2,
+    backgroundColor: COLORS.primary,
+    opacity: 0.85,
+  },
   card: {
-    width: '48.5%',
+    width: '100%',
     minHeight: 150,
     backgroundColor: COLORS.surface,
     borderRadius: 20,
