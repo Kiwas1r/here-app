@@ -96,6 +96,7 @@ class SilentShareActivity : Activity() {
         val firstFileSize = if (files.length() > 0) files.getJSONObject(0).optLong("size", -1L) else -1L
         val nowMs = System.currentTimeMillis()
 
+        var savedNew = true
         synchronized(queueLock) {
             val queueFile = File(filesDir, "here_pending_shares.json")
             val queue = try {
@@ -124,9 +125,14 @@ class SilentShareActivity : Activity() {
                 queue.put(entry)
                 queueFile.writeText(queue.toString(), Charsets.UTF_8)
             }
+            savedNew = !isDup
         }
 
-        Toast.makeText(applicationContext, "Сохранено в Here!", Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            applicationContext,
+            if (savedNew) "Сохранено в Here!" else "Уже в Here!",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun copyUriToAppStorage(uri: Uri, fallbackMime: String?, index: Int): JSONObject? {

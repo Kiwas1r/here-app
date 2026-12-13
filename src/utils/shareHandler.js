@@ -6,8 +6,110 @@ import { detectPlatform, extractFirstUrl, suggestFolderForUrl } from '../constan
 const PENDING_SHARES_PATH = `${FileSystem.documentDirectory}here_pending_shares.json`;
 const PENDING_WIDGET_NOTES_PATH = `${FileSystem.documentDirectory}here_pending_notebook_notes.json`;
 
-let isDrainingShares = false;
-let isDrainingWidgetNotes = false;
+let drainSharesPromise = null;
+let drainWidgetNotesPromise = null;
+
+/**
+ * Atomically "takes" a native queue file: renames it to *.processing, parses it, and only
+ * reports that the payload can be released after the caller actually consumed it.
+ * Guarantees we never delete entries before a successful JSON.parse (old bug: total silent loss).
+ */
+async function consumeQueueFile(queuePath) {
+  const processingPath = `${queuePath}.processing`;
+  let activePath = queuePath;
+  try {
+    const info = await FileSystem.getInfoAsync(queuePath);
+    if (info.exists) {
+      await FileSystem.deleteAsync(processingPath, { idempotent: true });
+      await FileSystem.moveAsync({ from: queuePath, to: processingPath });
+      activePath = processingPath;
+    } else {
+      const stale = await FileSystem.getInfoAsync(processingPath);
+      if (!stale.exists) return { entries: null, release: async () => {}, restore: async () => {} };
+      activePath = processingPath;
+    }
+  } catch {
+    activePath = queuePath;
+  }
+
+  let raw = '';
+  try {
+    raw = await FileSystem.readAsStringAsync(activePath);
+  } catch {
+    return { entries: [], release: async () => {}, restore: async () => {} };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw || '[]');
+  } catch {
+    // Never destroy unreadable payloads: park them for diagnostics and unblock the queue.
+    try {
+      await FileSystem.moveAsync({ from: activePath, to: `${queuePath}.corrupt-${Date.now()}` });
+    } catch {}
+    return { entries: [], release: async () => {}, restore: async () => {} };
+  }
+
+  const entries = Array.isArray(parsed) ? parsed : [];
+  const release = async () => {
+    try {
+      await FileSystem.deleteAsync(activePath, { idempotent: true });
+    } catch {}
+  };
+  const restore = async () => {
+    if (activePath === queuePath) return;
+    try {
+      await FileSystem.moveAsync({ from: activePath, to: queuePath });
+    } catch {}
+  };
+  return { entries, release, restore };
+}
+
+export async function drainNativePendingShares({ folders = [], settings = {} } = {}) {
+  if (Platform.OS !== 'android') return [];
+  // One shared in-flight promise: concurrent callers get the same result instead of [].
+  if (drainSharesPromise) return drainSharesPromise;
+
+  drainSharesPromise = (async () => {
+    const { entries, release, restore } = await consumeQueueFile(PENDING_SHARES_PATH);
+    if (!entries || entries.length === 0) {
+      await release();
+      return [];
+    }
+    try {
+      const seenEntryIds = new Set();
+      const created = [];
+      for (const entry of entries) {
+        if (entry?.id) {
+          if (seenEntryIds.has(entry.id)) continue;
+          seenEntryIds.add(entry.id);
+        }
+        const built = await buildItemsFromSharePayload(
+          {
+            shareEntryId: entry.id || '',
+            rawText: entry.text || '',
+            subject: entry.subject || '',
+            files: Array.isArray(entry.files) ? entry.files : [],
+            createdAt: entry.createdAt || Date.now(),
+          },
+          { folders, settings }
+        );
+        created.push(...built);
+      }
+      await release();
+      return created;
+    } catch {
+      await restore();
+      return [];
+    }
+  })();
+
+  try {
+    return await drainSharesPromise;
+  } finally {
+    drainSharesPromise = null;
+  }
+}
 
 export function normalizeMediaUri(uri) {
   if (!uri) return null;
@@ -156,45 +258,6 @@ export async function buildItemsFromSharePayload(
   ];
 }
 
-export async function drainNativePendingShares({ folders = [], settings = {} } = {}) {
-  if (Platform.OS !== 'android' || isDrainingShares) return [];
-  isDrainingShares = true;
-  try {
-    const info = await FileSystem.getInfoAsync(PENDING_SHARES_PATH);
-    if (!info.exists) return [];
-    const raw = await FileSystem.readAsStringAsync(PENDING_SHARES_PATH);
-    await FileSystem.deleteAsync(PENDING_SHARES_PATH, { idempotent: true });
-
-    const parsed = JSON.parse(raw || '[]');
-    if (!Array.isArray(parsed) || parsed.length === 0) return [];
-
-    const seenEntryIds = new Set();
-    const created = [];
-    for (const entry of parsed) {
-      if (entry?.id) {
-        if (seenEntryIds.has(entry.id)) continue;
-        seenEntryIds.add(entry.id);
-      }
-      const built = await buildItemsFromSharePayload(
-        {
-          shareEntryId: entry.id || '',
-          rawText: entry.text || '',
-          subject: entry.subject || '',
-          files: Array.isArray(entry.files) ? entry.files : [],
-          createdAt: entry.createdAt || Date.now(),
-        },
-        { folders, settings }
-      );
-      created.push(...built);
-    }
-    return created;
-  } catch {
-    return [];
-  } finally {
-    isDrainingShares = false;
-  }
-}
-
 export async function shareItemOut(item) {
   if (!item) return;
   try {
@@ -214,40 +277,47 @@ export async function shareItemOut(item) {
 }
 
 export async function drainPendingWidgetNotes() {
-  if (Platform.OS !== 'android' || isDrainingWidgetNotes) return [];
-  isDrainingWidgetNotes = true;
+  if (Platform.OS !== 'android') return [];
+  if (drainWidgetNotesPromise) return drainWidgetNotesPromise;
+
+  drainWidgetNotesPromise = (async () => {
+    const { entries, release, restore } = await consumeQueueFile(PENDING_WIDGET_NOTES_PATH);
+    if (!entries || entries.length === 0) {
+      await release();
+      return [];
+    }
+    try {
+      const notes = entries
+        .filter((entry) => (entry?.body || '').trim().length > 0)
+        .map((entry, idx) => {
+          const cleanBody = (entry.body || '').trim();
+          const words = cleanBody.split(/\s+/).filter(Boolean);
+          const twoWords = entry.title || (words.length > 0 ? words.slice(0, 2).join(' ') : 'Голосовая мысль');
+          const ts = entry.createdAt || Date.now() + idx;
+          return {
+            id: entry.id || `nb-voice-${ts}-${idx}`,
+            title: twoWords,
+            body: cleanBody,
+            blocks: [{ id: `b-${ts}-${idx}`, type: 'text', text: cleanBody, checked: false }],
+            todos: [],
+            tags: [],
+            folderId: 'inbox',
+            pinned: false,
+            pinnedOrder: 0,
+            createdAt: ts,
+          };
+        });
+      await release();
+      return notes;
+    } catch {
+      await restore();
+      return [];
+    }
+  })();
+
   try {
-    const info = await FileSystem.getInfoAsync(PENDING_WIDGET_NOTES_PATH);
-    if (!info.exists) return [];
-    const raw = await FileSystem.readAsStringAsync(PENDING_WIDGET_NOTES_PATH);
-    await FileSystem.deleteAsync(PENDING_WIDGET_NOTES_PATH, { idempotent: true });
-
-    const parsed = JSON.parse(raw || '[]');
-    if (!Array.isArray(parsed) || parsed.length === 0) return [];
-
-    return parsed
-      .filter((entry) => (entry?.body || '').trim().length > 0)
-      .map((entry, idx) => {
-        const cleanBody = (entry.body || '').trim();
-        const words = cleanBody.split(/\s+/).filter(Boolean);
-        const twoWords = entry.title || (words.length > 0 ? words.slice(0, 2).join(' ') : 'Голосовая мысль');
-        const ts = entry.createdAt || Date.now() + idx;
-        return {
-          id: entry.id || `nb-voice-${ts}-${idx}`,
-          title: twoWords,
-          body: cleanBody,
-          blocks: [{ id: `b-${ts}-${idx}`, type: 'text', text: cleanBody, checked: false }],
-          todos: [],
-          tags: [],
-          folderId: 'inbox',
-          pinned: false,
-          pinnedOrder: 0,
-          createdAt: ts,
-        };
-      });
-  } catch {
-    return [];
+    return await drainWidgetNotesPromise;
   } finally {
-    isDrainingWidgetNotes = false;
+    drainWidgetNotesPromise = null;
   }
 }

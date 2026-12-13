@@ -115,12 +115,19 @@ export default function HiddenOgExtractor({ queue = [], onExtracted }) {
   const [currentTask, setCurrentTask] = useState(null);
   const doneIdsRef = useRef(new Set());
   const timerRef = useRef(null);
+  const retryTimerRef = useRef(null);
+  const attemptRef = useRef(0);
   const webViewRef = useRef(null);
 
   useEffect(() => {
     if (currentTask || !Array.isArray(queue) || queue.length === 0) return;
-    const next = queue.find((q) => q && q.itemId && q.url && !doneIdsRef.current.has(q.itemId));
+    const next = queue.find(
+      (q) => q && q.itemId && q.url && (q.force || !doneIdsRef.current.has(q.itemId))
+    );
     if (next) {
+      attemptRef.current = 0;
+      // A manual «Обновить превью» must retry even if this item already timed out once.
+      if (next.force) doneIdsRef.current.delete(next.itemId);
       setCurrentTask(next);
     }
   }, [queue, currentTask]);
@@ -128,12 +135,14 @@ export default function HiddenOgExtractor({ queue = [], onExtracted }) {
   useEffect(() => {
     if (!currentTask) return;
     if (timerRef.current) clearTimeout(timerRef.current);
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     timerRef.current = setTimeout(() => {
       doneIdsRef.current.add(currentTask.itemId);
       setCurrentTask(null);
-    }, 10500);
+    }, 14000);
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     };
   }, [currentTask]);
 
@@ -147,11 +156,45 @@ export default function HiddenOgExtractor({ queue = [], onExtracted }) {
 
   const finishTask = (payload) => {
     if (timerRef.current) clearTimeout(timerRef.current);
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
     doneIdsRef.current.add(currentTask.itemId);
     if (payload && (payload.image || payload.title || payload.description) && onExtracted) {
       onExtracted({ itemId: currentTask.itemId, ...payload });
     }
     setCurrentTask(null);
+  };
+
+  // SPA pages navigate after the first load: inject the extractor on every load end and retry
+  // instead of giving up after one attempt.
+  const scheduleInject = () => {
+    attemptRef.current += 1;
+    if (attemptRef.current > 3) {
+      finishTask(null);
+      return;
+    }
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    retryTimerRef.current = setTimeout(() => {
+      try {
+        webViewRef.current?.injectJavaScript(EXTRACT_SCRIPT);
+      } catch {
+        finishTask(null);
+      }
+    }, 700 + attemptRef.current * 400);
+  };
+
+  const retryLoad = () => {
+    if (attemptRef.current >= 3) {
+      finishTask(null);
+      return;
+    }
+    if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    retryTimerRef.current = setTimeout(() => {
+      try {
+        webViewRef.current?.reload();
+      } catch {
+        finishTask(null);
+      }
+    }, 1500);
   };
 
   return (
@@ -166,17 +209,17 @@ export default function HiddenOgExtractor({ queue = [], onExtracted }) {
         sharedCookiesEnabled
         mixedContentMode="always"
         userAgent="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-        onLoadEnd={() => {
-          try {
-            webViewRef.current?.injectJavaScript(EXTRACT_SCRIPT);
-          } catch {
-            finishTask(null);
-          }
-        }}
-        onError={() => finishTask(null)}
+        onLoadEnd={scheduleInject}
+        onHttpError={retryLoad}
+        onError={retryLoad}
         onMessage={(ev) => {
           try {
             const parsed = JSON.parse(ev.nativeEvent.data || '{}');
+            // Too early: JS is still hydrating and the real og:image may not be in the DOM yet.
+            if (!parsed?.image && attemptRef.current < 3) {
+              retryLoad();
+              return;
+            }
             finishTask(parsed);
           } catch {
             finishTask(null);
