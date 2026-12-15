@@ -8,6 +8,17 @@
         "buildType": "apk"
       }
     },
-    "production": {}
+    "ios-simulator": {
+      "ios": {
+        "simulator": true
+      }
+    },
+    "ios-internal": {
+      "distribution": "internal",
+      "ios": {}
+    },
+    "production": {
+      "autoIncrement": true
+    }
   }
 }
