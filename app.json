@@ -13,7 +13,8 @@
         "NSMicrophoneUsageDescription": "Here! использует микрофон для записи голосовых заметок и мыслей.",
         "NSPhotoLibraryUsageDescription": "Here! использует галерею для сохранения фото и видео в ваши карточки.",
         "NSCameraUsageDescription": "Here! использует камеру для быстрой съёмки фото в заметки."
-      }
+      },
+      "buildNumber": "1"
     },
     "android": {
       "package": "com.hereapp.notes",
