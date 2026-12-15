@@ -10,9 +10,10 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.hereapp.notes",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Here! использует микрофон для записи голосовых заметок и мыслей.",
+        "NSMicrophoneUsageDescription": "Here! использует микрофон для голосового ввода мыслей.",
         "NSPhotoLibraryUsageDescription": "Here! использует галерею для сохранения фото и видео в ваши карточки.",
-        "NSCameraUsageDescription": "Here! использует камеру для быстрой съёмки фото в заметки."
+        "NSCameraUsageDescription": "Here! использует камеру для быстрой съёмки фото в заметки.",
+        "NSSpeechRecognitionUsageDescription": "Here! использует распознавание речи для диктовки заметок."
       },
       "buildNumber": "1"
     },
@@ -112,6 +113,11 @@
       "./plugins/withSilentShareActivity.js",
       "./plugins/withMainActivityDeepLinkHosts.js"
     ],
-    "icon": "./assets/icon.png"
+    "icon": "./assets/icon.png",
+    "extra": {
+      "eas": {
+        "projectId": "22db1020-a900-4299-abc6-75516db054cf"
+      }
+    }
   }
 }
