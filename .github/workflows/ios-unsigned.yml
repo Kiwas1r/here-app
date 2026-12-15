@@ -1,4 +1,4 @@
-﻿name: iOS unsigned IPA
+name: iOS unsigned IPA
 
 on:
   workflow_dispatch:
@@ -31,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           WORKSPACE=$(ls -d ios/*.xcworkspace | head -n 1)
-          SCHEME=$(xcodebuild -list -workspace "$WORKSPACE" -json | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['workspace']['schemes'][0])")
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
           echo "Workspace: $WORKSPACE, scheme: $SCHEME"
           xcodebuild \
             -workspace "$WORKSPACE" -scheme "$SCHEME" \
